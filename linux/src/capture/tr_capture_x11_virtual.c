@@ -117,7 +117,17 @@ static void clear_locked(void) {
     reap(&desktop.wm);
     reap(&desktop.server);
     if (desktop.authority[0]) unlink(desktop.authority);
-    if (desktop.owns_directory) remove_private_tree(desktop.directory, 0);
+    if (desktop.owns_directory) {
+        /* D-Bus activated settings helpers can flush once after the bus exits.
+         * Wait boundedly for those final writes rather than leaving an orphan
+         * config directory (notably when running tests as root in containers). */
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            struct stat remaining;
+            remove_private_tree(desktop.directory, 0);
+            if (lstat(desktop.directory, &remaining) != 0 && errno == ENOENT) break;
+            usleep(10000);
+        }
+    }
     memset(&desktop, 0, sizeof(desktop));
 }
 
@@ -381,8 +391,14 @@ int tr_x11_virtual_ensure(int width, int height, int fps, float scale,
     desktop.wm = launch("xfwm4", "--compositor=off", true);
     desktop.terminal = launch("xterm", "-ls", false);
     usleep(250000);
-    if (desktop.wm <= 0 || desktop.terminal <= 0 ||
-        waitpid(desktop.wm, NULL, WNOHANG) != 0 || waitpid(desktop.terminal, NULL, WNOHANG) != 0) goto fail;
+    int wm_status = 0, terminal_status = 0;
+    pid_t wm_exit = desktop.wm > 0 ? waitpid(desktop.wm, &wm_status, WNOHANG) : -1;
+    pid_t terminal_exit = desktop.terminal > 0 ? waitpid(desktop.terminal, &terminal_status, WNOHANG) : -1;
+    if (desktop.wm <= 0 || desktop.terminal <= 0 || wm_exit != 0 || terminal_exit != 0) {
+        fprintf(stderr, "[x11] virtual desktop startup failed (wm=%ld status=%d, terminal=%ld status=%d)\n",
+                (long)wm_exit, wm_status, (long)terminal_exit, terminal_status);
+        goto fail;
+    }
     snprintf(name, capacity, "%s", desktop.id);
     pthread_mutex_unlock(&mu);
     return 0;
