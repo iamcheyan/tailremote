@@ -39,6 +39,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
     bool hevc = tr_encoder_supports_hevc();
+    bool x11_backend = tr_capture_is_x11();
 
     tr_jb_t jb;
     tr_jb_init(&jb, 2048);
@@ -75,9 +76,9 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
-    tr_jb_kv_bool(&jb, "displayModes", true);
-    tr_jb_kv_bool(&jb, "virtualDisplays", true);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
+    tr_jb_kv_bool(&jb, "displayModes", !x11_backend);
+    tr_jb_kv_bool(&jb, "virtualDisplays", !x11_backend);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", !x11_backend);
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
