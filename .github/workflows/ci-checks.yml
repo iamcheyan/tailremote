@@ -72,6 +72,26 @@ jobs:
           cmake --build build-tailrtc-openssl --parallel
           ctest --test-dir build-tailrtc-openssl --output-on-failure
 
+  build-debian-x11:
+    name: Debian X11 Host & Isolated Integration Tests
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install Debian build and X11 test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            libssl-dev libwayland-dev wayland-protocols libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libva-dev libdrm-dev libgbm-dev xclip xvfb xauth python3
+      - name: Build and run tests
+        run: |
+          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux --parallel 2
+          ctest --test-dir build-linux --output-on-failure
+
   build-linux:
     name: Linux Host Build & Tests (Arch)
     runs-on: ubuntu-latest
@@ -84,7 +104,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire \
-            curl openssl bzip2 tar python
+            curl openssl bzip2 tar python libx11 libxext libxfixes libxrandr libxtst
 
       - name: Build and test Linux host
         run: |

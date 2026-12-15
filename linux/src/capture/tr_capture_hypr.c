@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "tr_capture_x11.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -408,6 +409,7 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     if (display_id && display_id[0] != '\0') {
         snprintf(cap->display_id, sizeof(cap->display_id), "%s", display_id);
     }
+    cap->use_x11 = tr_capture_is_x11();
     cap->target_fps = target_fps > 0 ? target_fps : 60;
     cap->on_frame   = on_frame;
     cap->on_cursor  = on_cursor;
@@ -427,15 +429,21 @@ int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) {
         return -1;
     }
-    tr_capture_wake_dpms();
+    if (cap->use_x11) {
+        if (!tr_capture_x11_open(cap)) return -1;
+    } else {
+        tr_capture_wake_dpms();
+    }
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
-    if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
+    if (pthread_create(&cap->thread, NULL,
+                       cap->use_x11 ? tr_capture_x11_thread : capture_thread_main, cap) != 0) {
+        if (cap->use_x11) tr_capture_x11_close(cap);
         atomic_store(&cap->active, false);
         return -1;
     }
     cap->started = true;
-    tr_capture_sync_cursor_hide(cap);
+    if (!cap->use_x11) tr_capture_sync_cursor_hide(cap);
     return 0;
 }
 
@@ -456,7 +464,7 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
         return;
     }
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
-    tr_capture_sync_cursor_hide(cap);
+    if (!cap->use_x11) tr_capture_sync_cursor_hide(cap);
     if (changed) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);

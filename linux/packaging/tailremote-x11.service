@@ -1,0 +1,19 @@
+[Unit]
+Description=TailRemote X11 desktop host
+After=graphical-session.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=TAILREMOTE_BACKEND=x11
+Environment=DISPLAY=:0
+Environment=XDG_SESSION_TYPE=x11
+EnvironmentFile=-%h/.config/tailremote/x11.env
+ExecStart=%h/.local/bin/tailremote up --web-dir %h/.local/share/tailremote/web --no-serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+
+[Install]
+WantedBy=default.target

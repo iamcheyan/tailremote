@@ -298,6 +298,16 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         return NULL;
     }
 
+    if (tr_input_use_x11()) {
+        in->x11 = tr_input_x11_create(display_id);
+        if (!in->x11) {
+            pthread_mutex_destroy(&in->lock);
+            free(in);
+            return NULL;
+        }
+        return in;
+    }
+
     in->display = wl_display_connect(NULL);
     if (!in->display) {
         pthread_mutex_destroy(&in->lock);
@@ -343,6 +353,10 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
         return;
     }
 
+    if (in->x11) {
+        tr_input_x11_set_output(in->x11, display_id);
+        return;
+    }
     pthread_mutex_lock(&in->lock);
     if (display_id && display_id[0]) {
         snprintf(in->target_output_name, sizeof(in->target_output_name), "%s", display_id);
@@ -363,6 +377,12 @@ void tr_input_destroy(tr_input_t *in) {
     }
 
     tr_input_release_all(in);
+    if (in->x11) {
+        tr_input_x11_destroy(in->x11);
+        pthread_mutex_destroy(&in->lock);
+        free(in);
+        return;
+    }
 
     pthread_mutex_lock(&in->lock);
     if (in->idle_inhibitor) {
@@ -429,6 +449,10 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
         return;
     }
 
+    if (in->x11) {
+        tr_input_x11_move(in->x11, norm_x, norm_y);
+        return;
+    }
     if (!isfinite(norm_x)) norm_x = 0.0;
     if (!isfinite(norm_y)) norm_y = 0.0;
     if (norm_x < 0.0) norm_x = 0.0;
@@ -454,6 +478,10 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
         return;
     }
 
+    if (in->x11) {
+        tr_input_x11_button(in->x11, button_index, down);
+        return;
+    }
     const uint32_t code = dom_button_to_evdev(button_index);
     if (code == 0) {
         return;
@@ -484,6 +512,10 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
         return;
     }
 
+    if (in->x11) {
+        tr_input_x11_wheel(in->x11, dx, dy);
+        return;
+    }
     if (!isfinite(dx)) dx = 0.0;
     if (!isfinite(dy)) dy = 0.0;
     if (dx == 0.0 && dy == 0.0) {
@@ -521,6 +553,10 @@ void tr_input_release_all(tr_input_t *in) {
         return;
     }
 
+    if (in->x11) {
+        tr_input_x11_release_all(in->x11);
+        return;
+    }
     pthread_mutex_lock(&in->lock);
     if (in->display) {
         const uint32_t ts = tr_input_now_ms();
@@ -570,6 +606,7 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
         return;
     }
 
+    if (in->x11) return; /* Never call compositor APIs for X11. */
     pthread_mutex_lock(&in->lock);
     if (in->display && in->idle_mgr && in->compositor) {
         if (active) {

@@ -17,6 +17,7 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xfixes xrandr xtst)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -111,6 +112,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_x11.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -120,6 +122,7 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
   src/tr_input_wayland.c
+  src/tr_input_x11.c
   src/tr_input_keyboard.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
@@ -176,6 +179,7 @@ target_link_libraries(tailremote PRIVATE
   tailopus
   tailhttp
   PkgConfig::WAYLAND_CLIENT
+  PkgConfig::X11
   dl
   pthread
   m
@@ -187,6 +191,52 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  # Isolated X11 tests never inject input into the user's desktop.
+  find_program(XVFB_RUN xvfb-run)
+  find_program(XCLIP xclip)
+  add_executable(test_input_x11
+    tests/test_input_x11.c
+    src/tr_input_x11.c
+    src/tr_clipboard_wayland.c
+    src/tr_proc.c
+  )
+  target_include_directories(test_input_x11 PRIVATE include src)
+  target_compile_definitions(test_input_x11 PRIVATE _GNU_SOURCE)
+  target_compile_options(test_input_x11 PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+  target_link_libraries(test_input_x11 PRIVATE PkgConfig::X11 pthread m)
+  if(XVFB_RUN AND XCLIP)
+    add_test(NAME test_input_x11 COMMAND ${XVFB_RUN} -a -s "-screen 0 640x480x24"
+      ${CMAKE_COMMAND} -E env TAILREMOTE_TEST_X11=1 TAILREMOTE_BACKEND=x11
+      $<TARGET_FILE:test_input_x11>)
+    set_tests_properties(test_input_x11 PROPERTIES TIMEOUT 20)
+  endif()
+
+  add_executable(test_capture_x11
+    tests/test_capture_x11.c
+    src/capture/tr_capture_hypr.c
+    src/capture/tr_capture_displays.c
+    src/capture/tr_capture_wayland.c
+    src/capture/tr_capture_x11.c
+    src/tr_json.c
+    src/tr_proc.c
+    ${TR_WL_GENERATED_SRCS}
+    ${TR_WL_GENERATED_HDRS}
+  )
+  target_include_directories(test_capture_x11 PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(test_capture_x11 PRIVATE _GNU_SOURCE)
+  target_compile_options(test_capture_x11 PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+  target_link_libraries(test_capture_x11 PRIVATE PkgConfig::X11 PkgConfig::WAYLAND_CLIENT pthread dl m)
+  if(XVFB_RUN)
+    foreach(VISUAL 24 16)
+      add_test(NAME test_capture_x11_${VISUAL} COMMAND ${XVFB_RUN} -a
+        -s "-screen 0 640x480x${VISUAL}" $<TARGET_FILE:test_capture_x11> --fixture)
+      set_tests_properties(test_capture_x11_${VISUAL} PROPERTIES TIMEOUT 20)
+    endforeach()
+    add_test(NAME test_capture_x11_fallback COMMAND ${XVFB_RUN} -a
+      -s "-screen 0 640x480x24 -extension MIT-SHM" $<TARGET_FILE:test_capture_x11> --fixture)
+    set_tests_properties(test_capture_x11_fallback PROPERTIES TIMEOUT 20)
+  endif()
+
   add_executable(test_transfer_pacer tests/test_transfer_pacer.c)
   add_test(NAME test_transfer_pacer COMMAND test_transfer_pacer)
 

@@ -7,3 +7,5 @@ macos/dist/
 __pycache__/
 dist/
 tailrtc/.deps/
+linux/build/
+linux/build-*/

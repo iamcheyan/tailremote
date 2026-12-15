@@ -85,6 +85,10 @@ struct tr_capture {
     atomic_bool  dmabuf_disabled;
     int          wake_fd;
 
+    /* X11 state is owned by the capture thread after start. */
+    bool         use_x11;
+    void        *x11;
+
     /* Wayland objects (capture thread only) */
     struct wl_display                  *dpy;
     struct wl_registry                 *registry;

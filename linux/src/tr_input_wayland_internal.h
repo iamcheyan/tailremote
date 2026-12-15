@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tr_input.h"
+#include "tr_input_x11.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -54,6 +55,7 @@ typedef struct tr_input_output {
 } tr_input_output_t;
 
 struct tr_input {
+    tr_input_x11_t *x11;
     pthread_mutex_t lock;
 
     struct wl_display *display;

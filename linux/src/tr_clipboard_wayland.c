@@ -1,5 +1,6 @@
 #include "tr_input.h"
 #include "tr_proc.h"
+#include "tr_input_x11.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -126,7 +127,10 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     *len_out = 0;
 
     /* Probe advertised MIME types first */
-    const char *list_argv[] = { "wl-paste", "--list-types", NULL };
+    const bool x11 = tr_input_use_x11();
+    const char *list_wl[] = { "wl-paste", "--list-types", NULL };
+    const char *list_x11[] = { "xclip", "-selection", "clipboard", "-out", "-target", "TARGETS", NULL };
+    const char *const *list_argv = x11 ? list_x11 : list_wl;
     uint8_t *types_buf = NULL;
     size_t types_len = 0;
     const char *chosen_mime = NULL;
@@ -156,14 +160,24 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     free(types_buf);
 
     if (mime_copy[0] == '\0') {
-        /* Fallback to plain UTF-8 text attempt */
-        snprintf(mime_copy, sizeof(mime_copy), "%s", "text/plain;charset=utf-8");
+        /* Fallback to the conventional text atom when probing failed. */
+        snprintf(mime_copy, sizeof(mime_copy), "%s", x11 ? "UTF8_STRING" : "text/plain;charset=utf-8");
     }
 
     const bool is_text = (strncmp(mime_copy, "text/", 5) == 0) ||
                          (strcmp(mime_copy, "UTF8_STRING") == 0);
     int rc = -1;
-    if (is_text) {
+    if (x11) {
+        /* Request exactly the advertised atom; some owners provide MIME
+         * text targets without also providing the UTF8_STRING alias. */
+        const bool plain_text = strcmp(mime_copy, "text/plain;charset=utf-8") == 0 ||
+                                strcmp(mime_copy, "text/plain") == 0 ||
+                                strcmp(mime_copy, "UTF8_STRING") == 0;
+        const char *argv[] = { "xclip", "-selection", "clipboard", "-out", "-target", mime_copy, NULL };
+        rc = run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out);
+        if (rc == 0 && plain_text)
+            snprintf(mime_copy, sizeof(mime_copy), "%s", "text/plain;charset=utf-8");
+    } else if (is_text) {
         const char *argv[] = { "wl-paste", "--no-newline", "--type", mime_copy, NULL };
         rc = run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out);
         if (rc != 0) {
@@ -204,6 +218,12 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         snprintf(mime_buf, sizeof(mime_buf), "%s", "text/plain;charset=utf-8");
     }
 
+    const bool x11 = tr_input_use_x11();
+    /* xclip defaults to background ownership after reading stdin, just like wl-copy. */
+    const bool plain_text = strcmp(mime_buf, "text/plain;charset=utf-8") == 0 ||
+                            strcmp(mime_buf, "text/plain") == 0;
+    const char *target = x11 && plain_text ? "UTF8_STRING" : mime_buf;
+
     int pipefd[2];
     if (pipe(pipefd) != 0) {
         return -1;
@@ -233,7 +253,9 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         close(pipefd[1]);
         tr_proc_close_fds_from(3);
 
-        char *argv[] = { "wl-copy", "--type", mime_buf, NULL };
+        char *wl_argv[] = { "wl-copy", "--type", mime_buf, NULL };
+        char *x11_argv[] = { "xclip", "-selection", "clipboard", "-in", "-target", (char *)target, NULL };
+        char **argv = x11 ? x11_argv : wl_argv;
         execvp(argv[0], argv);
         _exit(127);
     }

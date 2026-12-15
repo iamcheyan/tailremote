@@ -42,6 +42,10 @@
 
 <br />
 
+## X11 support in this fork
+
+This fork adds support for existing X11 desktops, including Debian/Xfce and XRDP sessions, while keeping the original Wayland backend. See **[X11 build and deployment instructions](docs/X11.md)**. The X11 host uses the same browser viewer, TailRTC transport, and hardware video encoders; the native Hub panel and Hyprland virtual-display features are still Wayland-only.
+
 ## Quick Start
 
 Ask your agent to install it:
