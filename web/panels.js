@@ -287,9 +287,10 @@ export function installPanels({
       }
 
       if (hostData.virtualDisplays !== false && !(hostData.displays || []).some((d) => d.isVirtual)) {
-        const add = el('button', t('panel.addVirtualRow'), 'addVirtualRow');
+        const independent = hostData.virtualDisplayKind === 'independent-desktop';
+        const add = el('button', t(independent ? 'panel.addIndependentRow' : 'panel.addVirtualRow'), 'addVirtualRow');
         add.type = 'button';
-        add.title = t('panel.addVirtualTitle');
+        add.title = t(independent ? 'panel.addIndependentTitle' : 'panel.addVirtualTitle');
         add.disabled = creatingVirtualDisplay;
         add.onclick = async () => {
           if (creatingVirtualDisplay) return;
@@ -406,6 +407,7 @@ export function installPanels({
     const listSignature = (h) =>
       JSON.stringify([
         h.virtualDisplays !== false,
+        h.virtualDisplayKind,
         (h.displays || []).map((d) => [d.id, d.name, d.width, d.height, d.pixelWidth, d.pixelHeight, Boolean(d.isVirtual), Boolean(d.canRestore)]),
       ]);
     const initialSignature = listSignature(hostSnapshot);

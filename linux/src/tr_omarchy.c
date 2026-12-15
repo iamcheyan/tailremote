@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -549,14 +550,24 @@ void tr_sleep_inhibit_set(tr_sleep_inhibit_t *inh, bool active) {
     if (!tr_proc_find_in_path("systemd-inhibit") || !tr_proc_find_in_path("cat")) return;
 
     int pfd[2];
+    int ready[2];
     if (pipe(pfd) != 0) return;
+    if (pipe(ready) != 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
     (void)fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
     (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(ready[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(ready[1], F_SETFD, FD_CLOEXEC);
 
     pid_t pid = fork();
     if (pid < 0) {
         close(pfd[0]);
         close(pfd[1]);
+        close(ready[0]);
+        close(ready[1]);
         return;
     }
     if (pid == 0) {
@@ -567,20 +578,24 @@ void tr_sleep_inhibit_set(tr_sleep_inhibit_t *inh, bool active) {
             (void)fcntl(STDIN_FILENO, F_SETFD, 0);
         }
         close(pfd[1]);
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) {
-            (void)dup2(dn, STDOUT_FILENO);
-            (void)dup2(dn, STDERR_FILENO);
-            if (dn > 2) close(dn);
+        close(ready[0]);
+        if (ready[1] != STDOUT_FILENO) {
+            (void)dup2(ready[1], STDOUT_FILENO);
+            close(ready[1]);
+        } else {
+            (void)fcntl(STDOUT_FILENO, F_SETFD, 0);
         }
         tr_proc_close_fds_from(3);
         char *argv[] = {
             "systemd-inhibit",
+            "--no-ask-password",
             "--what=idle:sleep",
             "--who=TailRemote",
             "--why=Active remote desktop session",
             "--mode=block",
-            "cat",
+            "/bin/sh",
+            "-c",
+            "printf R; exec cat",
             NULL
         };
         execvp(argv[0], argv);
@@ -588,6 +603,22 @@ void tr_sleep_inhibit_set(tr_sleep_inhibit_t *inh, bool active) {
     }
 
     close(pfd[0]);
-    inh->pid = pid;
-    inh->pipe_fd = pfd[1];
+    close(ready[1]);
+    struct pollfd ready_event = { .fd = ready[0], .events = POLLIN | POLLHUP };
+    int poll_rc;
+    do {
+        poll_rc = poll(&ready_event, 1, 2000);
+    } while (poll_rc < 0 && errno == EINTR);
+    char marker = 0;
+    ssize_t marker_len = poll_rc > 0 ? read(ready[0], &marker, 1) : 0;
+    close(ready[0]);
+    if (marker_len == 1 && marker == 'R') {
+        inh->pid = pid;
+        inh->pipe_fd = pfd[1];
+        return;
+    }
+
+    close(pfd[1]);
+    fprintf(stderr, "[power] systemd sleep inhibition unavailable (authorization or logind error)\n");
+    sleep_inhibit_wait_reap(pid);
 }

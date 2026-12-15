@@ -424,8 +424,18 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         const char *id = req->path + 14;
         pthread_mutex_lock(&host->vdisp_mu);
         if (tr_capture_remove_headless(id) != 0) {
+            bool busy = false;
+            if (tr_capture_is_x11()) {
+                tr_display_t displays[TR_MAX_DISPLAYS];
+                int count = tr_capture_list_displays(displays, TR_MAX_DISPLAYS);
+                for (int i = 0; i < count; ++i) {
+                    if (displays[i].headless && strcmp(displays[i].id, id) == 0) busy = true;
+                }
+            }
             pthread_mutex_unlock(&host->vdisp_mu);
-            tailhttp_send_error(conn, 404, "Virtual display not found.", NULL, false);
+            tailhttp_send_error(conn, busy ? 409 : 404,
+                busy ? "Virtual desktop is in use. Switch to another display or disconnect before removing it."
+                     : "Virtual display not found.", NULL, false);
             return;
         }
         pthread_mutex_lock(&host->mu);

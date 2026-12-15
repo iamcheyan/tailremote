@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tr_capture_x11.h"
+#include "tr_capture_x11_virtual.h"
 #include "tr_capture_internal.h"
 
 #include <X11/Xlib.h>
@@ -46,7 +47,7 @@ bool tr_capture_is_x11(void) {
 
 static Display *open_display(void) {
     pthread_once(&x11_once, init_x11);
-    return XOpenDisplay(NULL);
+    return tr_x11_open_display(NULL);
 }
 
 static int list_displays(Display *dpy, tr_display_t *out, int max_out) {
@@ -94,11 +95,16 @@ int tr_capture_x11_list_displays(tr_display_t *out, int max_out) {
     Display *dpy = open_display();
     if (!dpy) return -1;
     int n = list_displays(dpy, out, max_out);
-    XCloseDisplay(dpy);
+    tr_x11_close_display(dpy);
+    if (n >= 0 && n < max_out) n += tr_x11_virtual_list(out + n, max_out - n);
     return n;
 }
 
 static bool select_output(tr_capture_t *cap, x11_capture_t *x) {
+    if (tr_x11_virtual_id(cap->display_id)) {
+        int n = tr_x11_virtual_list(&x->output, 1);
+        return n == 1 && strcmp(x->output.id, cap->display_id) == 0;
+    }
     tr_display_t displays[TR_MAX_OUTPUTS];
     int n = list_displays(x->display, displays, TR_MAX_OUTPUTS);
     for (int i = 0; i < n; ++i) {
@@ -114,7 +120,7 @@ static bool select_output(tr_capture_t *cap, x11_capture_t *x) {
 bool tr_capture_x11_open(tr_capture_t *cap) {
     x11_capture_t *x = calloc(1, sizeof(*x));
     if (!x) return false;
-    x->display = open_display();
+    x->display = tr_x11_open_display(cap->display_id);
     if (!x->display) {
         fprintf(stderr, "[capture] cannot open X11 DISPLAY (check DISPLAY/XAUTHORITY)\n");
         free(x);
@@ -127,7 +133,7 @@ bool tr_capture_x11_open(tr_capture_t *cap) {
     x->fixes = XFixesQueryExtension(x->display, &event_base, &error_base);
     if (!select_output(cap, x)) {
         fprintf(stderr, "[capture] X11 output not found: %s\n", cap->display_id);
-        XCloseDisplay(x->display);
+        tr_x11_close_display(x->display);
         free(x);
         return false;
     }
@@ -135,23 +141,8 @@ bool tr_capture_x11_open(tr_capture_t *cap) {
     return true;
 }
 
-/* XShmAttach errors are asynchronous (e.g. a remote X server, or IPC
- * namespaces). Trap only errors from our private display, and preserve the
- * application's handler for other X connections during this short interval. */
-static pthread_mutex_t shm_attach_mu = PTHREAD_MUTEX_INITIALIZER;
-static _Atomic(Display *) attach_display;
-static atomic_bool attach_failed;
-typedef int (*x_error_handler_t)(Display *, XErrorEvent *);
-static _Atomic(x_error_handler_t) previous_handler;
-
-static int shm_attach_error(Display *display, XErrorEvent *event) {
-    if (display == atomic_load(&attach_display)) {
-        atomic_store(&attach_failed, true);
-        return 0;
-    }
-    x_error_handler_t previous = atomic_load(&previous_handler);
-    return previous ? previous(display, event) : 0;
-}
+/* SHM and target probing share a permanent per-connection error dispatcher;
+ * never swap Xlib's process-global handler while capture threads are running. */
 
 static void release_shm(x11_capture_t *x) {
     if (x->shm_attached) {
@@ -188,16 +179,9 @@ static bool prepare_shm(x11_capture_t *x, int width, int height) {
     x->shm_image->data = x->shm.shmaddr;
     x->shm.readOnly = False;
     XSync(x->display, False);
-    pthread_mutex_lock(&shm_attach_mu);
-    atomic_store(&attach_display, x->display);
-    atomic_store(&attach_failed, false);
-    atomic_store(&previous_handler, XSetErrorHandler(shm_attach_error));
+    if (!tr_x11_error_trap_begin(x->display)) goto fail;
     Bool attached = XShmAttach(x->display, &x->shm);
-    XSync(x->display, False);
-    XSetErrorHandler(atomic_load(&previous_handler));
-    bool failed = atomic_load(&attach_failed);
-    atomic_store(&attach_display, NULL);
-    pthread_mutex_unlock(&shm_attach_mu);
+    bool failed = !tr_x11_error_trap_end(x->display);
     if (!attached || failed) goto fail;
     x->shm_attached = true;
     /* The segment disappears even if the process crashes; server/client
@@ -217,7 +201,7 @@ void tr_capture_x11_close(tr_capture_t *cap) {
     if (!x) return;
     release_shm(x);
     free(x->pixels);
-    XCloseDisplay(x->display);
+    tr_x11_close_display(x->display);
     free(x);
     cap->x11 = NULL;
 }

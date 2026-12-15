@@ -25,3 +25,4 @@ void tr_input_x11_button(tr_input_x11_t *in, uint32_t button, bool down);
 void tr_input_x11_wheel(tr_input_x11_t *in, double dx, double dy);
 void tr_input_x11_key(tr_input_x11_t *in, uint32_t evdev, bool down, uint8_t mods);
 void tr_input_x11_release_all(tr_input_x11_t *in);
+void tr_input_x11_set_idle_inhibit(tr_input_x11_t *in, bool active);

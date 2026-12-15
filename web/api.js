@@ -1,6 +1,6 @@
 import { localizeError, localizeUnexpectedResponse } from './i18n.js';
 
-export async function api(path, method = 'GET', body) {
+export async function api(path, method = 'GET', body, headers = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;
     window.__trInitialStatus = null;
@@ -15,7 +15,7 @@ export async function api(path, method = 'GET', body) {
     response = await fetch(path, {
       method,
       cache: 'no-store',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: body === undefined ? { ...headers } : { 'Content-Type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   }

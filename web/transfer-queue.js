@@ -73,7 +73,7 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
   });
 }
 
-export async function uploadPastedFiles(files) {
+export async function uploadPastedFiles(files, headers = {}) {
   const transferId = makeTransferId();
   const uploadedPaths = [];
   for (const file of files) {
@@ -86,7 +86,7 @@ export async function uploadPastedFiles(files) {
     uploadedPaths.push(res?.path || `${transferId}/${res?.name || file.name}`);
   }
   if (uploadedPaths.length > 0) {
-    await api('/api/clipboard', 'POST', { files: uploadedPaths });
+    await api('/api/clipboard', 'POST', { files: uploadedPaths }, headers);
   }
 }
 

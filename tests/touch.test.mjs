@@ -358,6 +358,21 @@ test('trackpad tap, move, and 480ms long-press drag', () => {
   }
 });
 
+test('cancelGesture releases an active long-press drag', () => {
+  const clock = createFakeClock();
+  try {
+    const h = createTouchHarness({ initialMode: 'trackpad' });
+    h.dispatchTouch('touchstart', [[200, 400]]);
+    clock.advance(480);
+    assert.equal(h.state.buttons, 1);
+    h.touch.cancelGesture();
+    assert.equal(h.state.buttons, 0);
+    assert.deepEqual(h.pointerEvents.map((event) => event.action), ['move', 'down', 'up']);
+  } finally {
+    clock.restore();
+  }
+});
+
 test('direct mode tap and drag emit expected pointer transitions', () => {
   const h = createTouchHarness({ initialMode: 'direct' });
   const f = h.zoom.frame;
@@ -455,6 +470,15 @@ test('2->1 finger lift mid-pinch and mid-scroll causes no accidental click or dr
   assert.equal(h.sent.filter((m) => m.type === 'wheel').length, 1);
   h.dispatchTouch('touchend', []);
   assert.equal(h.pointerEvents.some((e) => e.action === 'down'), false);
+});
+
+test('remaining finger movement after a partial two-finger lift does not right click', () => {
+  const h = createTouchHarness();
+  h.dispatchTouch('touchstart', [[150, 400], [250, 400]]);
+  h.dispatchTouch('touchend', [[150, 400]]);
+  h.dispatchTouch('touchmove', [[200, 440]]);
+  h.dispatchTouch('touchend', []);
+  assert.equal(h.pointerEvents.some((event) => event.action === 'down'), false);
 });
 
 test('viewport resize mid-gesture keeps pinch and cursor clamping safe', () => {

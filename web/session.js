@@ -704,6 +704,7 @@ export function initSession({
 
   const unlockAutoplayAudio = () => current?.tryAutoUnmute?.();
   stage.addEventListener('pointerdown', unlockAutoplayAudio, { capture: true, passive: true });
+  stage.addEventListener('touchstart', unlockAutoplayAudio, { capture: true, passive: true });
   window.addEventListener('keydown', unlockAutoplayAudio, { capture: true, passive: true });
 
   video.onplaying = () => {

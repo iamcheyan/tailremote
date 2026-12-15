@@ -87,9 +87,47 @@ void tr_host_handle_drop_target(tr_host_t *host, tailhttp_conn_t *conn, const ta
     free(json);
 }
 
-void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+static char *clipboard_text_for_display(const char *display) {
+    char mime[128];
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (tr_clipboard_read_for_display(display, mime, sizeof(mime), &data, &len) != 0 || !data) {
+        free(data);
+        return strdup("");
+    }
+    char *text = strndup((const char *)data, len);
+    free(data);
+    return text;
+}
+
+void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
+                              bool is_direct_req) {
+    char selected_display[64] = {0};
+    const char *sid = tailhttp_header(req, "X-TailRemote-Session");
+    if (sid && sid[0]) {
+        char owner[64];
+        tr_host_get_caller_ip(host, req, is_direct_req, owner, sizeof(owner));
+        bool found = false;
+        pthread_mutex_lock(&host->mu);
+        for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+            tr_session_t *s = host->sessions[i];
+            if (s && !atomic_load(&s->tearing_down) && strcmp(s->id, sid) == 0 &&
+                strcmp(s->owner, owner) == 0) {
+                snprintf(selected_display, sizeof(selected_display), "%s", s->display_id);
+                found = true;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&host->mu);
+        if (!found) {
+            tailhttp_send_error(conn, 404, "Session closed", NULL, false);
+            return;
+        }
+    }
+    bool scoped_x11 = tr_capture_is_x11() && selected_display[0];
     if (strcmp(req->method, "GET") == 0) {
-        char *text = tr_transfer_clipboard_get_text(host->transfer);
+        char *text = scoped_x11 ? clipboard_text_for_display(selected_display) :
+                                 tr_transfer_clipboard_get_text(host->transfer);
         tr_jb_t jb;
         tr_jb_init(&jb, (text ? strlen(text) : 0) + 64);
         tr_jb_obj_begin(&jb);
@@ -117,7 +155,14 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
     if (tr_jv_is_str(jhtml)) {
         const char *h = tr_jv_str(jhtml, "");
         const char *t = tr_jv_str(jtext, "");
-        int rc = tr_transfer_clipboard_set_html(host->transfer, h, strlen(h), t, strlen(t));
+        int rc;
+        if (scoped_x11) {
+            rc = tr_clipboard_write_for_display(selected_display, "text/html", (const uint8_t *)h, strlen(h));
+            if (rc != 0) rc = tr_clipboard_write_for_display(selected_display,
+                "text/plain;charset=utf-8", (const uint8_t *)t, strlen(t));
+        } else {
+            rc = tr_transfer_clipboard_set_html(host->transfer, h, strlen(h), t, strlen(t));
+        }
         tr_json_free(body);
         if (rc != 0) tailhttp_send_error(conn, 400, "Clipboard write failed.", NULL, false);
         else tailhttp_send_json(conn, 200, "{}", 2, NULL);
@@ -125,7 +170,9 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
     }
     if (tr_jv_is_str(jtext)) {
         const char *t = tr_jv_str(jtext, "");
-        int rc = tr_transfer_clipboard_set_text(host->transfer, t, strlen(t));
+        int rc = scoped_x11 ? tr_clipboard_write_for_display(selected_display,
+            "text/plain;charset=utf-8", (const uint8_t *)t, strlen(t)) :
+            tr_transfer_clipboard_set_text(host->transfer, t, strlen(t));
         tr_json_free(body);
         if (rc != 0) tailhttp_send_error(conn, 400, "Clipboard write failed.", NULL, false);
         else tailhttp_send_json(conn, 200, "{}", 2, NULL);
@@ -148,7 +195,7 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
             double nx = tr_jv_num(tr_jv_get(body, "x"), 0.5);
             double ny = tr_jv_num(tr_jv_get(body, "y"), 0.5);
             char disp[64] = {0};
-            snprintf(disp, sizeof(disp), "%s", tr_jv_str(tr_jv_get(body, "display"), ""));
+            snprintf(disp, sizeof(disp), "%s", tr_jv_str(tr_jv_get(body, "display"), selected_display));
 
             const char *window_id = tr_jv_str(tr_jv_get(body, "windowId"), "");
             bool has_window_track = (window_id[0] != '\0');
@@ -191,7 +238,7 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
                         return;
                     }
                 }
-                int clip_rc = tr_clipboard_write("text/uri-list", (const uint8_t *)uris, uri_len);
+                int clip_rc = tr_clipboard_write_for_display(disp, "text/uri-list", (const uint8_t *)uris, uri_len);
                 free(uris);
                 free(paths);
                 tr_json_free(body);
@@ -232,7 +279,7 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
                 }
             }
 
-            int clip_rc = tr_clipboard_write("text/uri-list", (const uint8_t *)uris, uri_len);
+            int clip_rc = tr_clipboard_write_for_display(disp, "text/uri-list", (const uint8_t *)uris, uri_len);
             free(uris);
             free(paths);
             if (clip_rc != 0) {
@@ -241,13 +288,14 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
                 return;
             }
             bool pasted = false;
-            if (host->input) {
-                tr_input_set_output(host->input, disp[0] ? disp : NULL);
-                tr_input_mouse_move(host->input, nx, ny);
-                tr_input_key(host->input, "ControlLeft", true, TR_MOD_CTRL);
-                tr_input_key(host->input, "KeyV", true, TR_MOD_CTRL);
-                tr_input_key(host->input, "KeyV", false, TR_MOD_CTRL);
-                tr_input_key(host->input, "ControlLeft", false, 0);
+            tr_input_t *paste_input = tr_input_create_for_display(disp[0] ? disp : NULL);
+            if (paste_input) {
+                tr_input_mouse_move(paste_input, nx, ny);
+                tr_input_key(paste_input, "ControlLeft", true, TR_MOD_CTRL);
+                tr_input_key(paste_input, "KeyV", true, TR_MOD_CTRL);
+                tr_input_key(paste_input, "KeyV", false, TR_MOD_CTRL);
+                tr_input_key(paste_input, "ControlLeft", false, 0);
+                tr_input_destroy(paste_input);
                 pasted = true;
             }
             tr_json_free(body);
@@ -256,7 +304,17 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
             return;
         }
 
-        int rc = tr_transfer_clipboard_set_files(host->transfer, paths, valid, err, sizeof(err));
+        int rc;
+        if (scoped_x11) {
+            char *uris = NULL;
+            size_t uri_len = 0;
+            rc = tr_transfer_build_uri_list(host->transfer, paths, valid, &uris, &uri_len, err, sizeof(err));
+            if (rc == 0) rc = tr_clipboard_write_for_display(selected_display,
+                "text/uri-list", (const uint8_t *)uris, uri_len);
+            free(uris);
+        } else {
+            rc = tr_transfer_clipboard_set_files(host->transfer, paths, valid, err, sizeof(err));
+        }
         free(paths);
         if (rc != 0) {
             tr_json_free(body);

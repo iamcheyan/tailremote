@@ -44,7 +44,7 @@
 
 ## X11 support in this fork
 
-This fork adds support for existing X11 desktops, including Debian/Xfce and XRDP sessions, while keeping the original Wayland backend. See **[X11 build and deployment instructions](docs/X11.md)**. The X11 host uses the same browser viewer, TailRTC transport, and hardware video encoders; the native Hub panel and Hyprland virtual-display features are still Wayland-only.
+This fork supports existing X11 desktops, including Debian/Xfce and XRDP sessions, while keeping the original Wayland backend. It includes touch input, PipeWire audio, native XDND file drops, connected-only sleep inhibition and an optional independent Xvfb virtual desktop. The virtual desktop does not resize or extend the existing XRDP session. See **[X11 build, testing and deployment instructions](docs/X11.md)** for dependencies and limitations. The X11 host uses the same browser viewer, TailRTC transport and hardware encoders; the native Hub panel remains Wayland-only.
 
 ## Quick Start
 

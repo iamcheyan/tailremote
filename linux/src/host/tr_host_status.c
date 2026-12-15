@@ -77,8 +77,11 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
     tr_jb_kv_bool(&jb, "displayModes", !x11_backend);
-    tr_jb_kv_bool(&jb, "virtualDisplays", !x11_backend);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", !x11_backend);
+    tr_jb_kv_bool(&jb, "virtualDisplays", !x11_backend || tr_capture_x11_virtual_available());
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", !x11_backend || tr_capture_x11_virtual_available());
+    if (x11_backend) {
+        tr_jb_kv_str(&jb, "virtualDisplayKind", "independent-desktop");
+    }
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {

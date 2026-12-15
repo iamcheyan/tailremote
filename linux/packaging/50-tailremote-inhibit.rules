@@ -1,0 +1,10 @@
+// TailRemote needs only logind's idle and sleep inhibitor rights while a
+// remote viewer is connected. This grants no suspend, reboot, or power-off
+// actions. Replace @TAILREMOTE_USER@ with the intended service account.
+polkit.addRule(function(action, subject) {
+    if (subject.user === "@TAILREMOTE_USER@" &&
+        (action.id === "org.freedesktop.login1.inhibit-block-sleep" ||
+         action.id === "org.freedesktop.login1.inhibit-block-idle")) {
+        return polkit.Result.YES;
+    }
+});

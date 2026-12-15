@@ -7,6 +7,28 @@ import {
   flushMicrotasks,
 } from './clipboard-harness.mjs';
 
+test('clipboard requests identify the active display session, including uploaded files', async () => {
+  const clock = createFakeClock();
+  try {
+    const h = createClipboardHarness();
+    h.setSession({ id: 'virtual-session' });
+    const headers = [];
+    h.setFetchHandler(async (_url, init) => {
+      headers.push(init.headers || {});
+      return { ok: true, status: 200, async text() { return '{}'; } };
+    });
+    h.setLocalText('virtual-only text');
+    assert.equal(await h.transfer.syncClipboardBeforePaste(), true);
+    assert.equal(headers.at(-1)['X-TailRemote-Session'], 'virtual-session');
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    h.setLocalItems([{ types: ['image/png'], async getType() { return blob; } }]);
+    assert.equal(await h.transfer.syncClipboardBeforePaste(), true);
+    assert.equal(headers.at(-1)['X-TailRemote-Session'], 'virtual-session');
+  } finally {
+    clock.restore();
+  }
+});
+
 test('cross-device text, rich HTML, and image/file clipboard sync paths', async () => {
   const clock = createFakeClock();
   try {

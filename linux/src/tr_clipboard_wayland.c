@@ -1,6 +1,7 @@
 #include "tr_input.h"
 #include "tr_proc.h"
 #include "tr_input_x11.h"
+#include "capture/tr_capture_x11_virtual.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -79,8 +80,30 @@ static void reap_child_with_timeout(pid_t pid, int timeout_ms, int *exit_code_ou
     }
 }
 
+static _Thread_local const char *clipboard_display_env;
+static _Thread_local const char *clipboard_authority_env;
+
+/* env runs directly, never through a shell. These arguments contain only
+ * connection metadata; the actual cookie is read from its private file. */
+static const char *const *routed_argv(const char *const argv[], const char **storage, size_t capacity) {
+    if (!clipboard_display_env) return argv;
+    size_t i = 0;
+    storage[i++] = "env";
+    storage[i++] = clipboard_display_env;
+    storage[i++] = clipboard_authority_env;
+    for (size_t j = 0; argv[j]; ++j) {
+        if (i + 1 >= capacity) return NULL;
+        storage[i++] = argv[j];
+    }
+    storage[i] = NULL;
+    return storage;
+}
+
 static int run_capture_stdout(const char *const argv[], int timeout_ms, size_t max_bytes,
                               uint8_t **buf_out, size_t *len_out) {
+    const char *storage[32];
+    argv = routed_argv(argv, storage, 32);
+    if (!argv) return -1;
     char *buf = NULL;
     size_t len = 0;
     int exit_code = -1;
@@ -255,8 +278,9 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
 
         char *wl_argv[] = { "wl-copy", "--type", mime_buf, NULL };
         char *x11_argv[] = { "xclip", "-selection", "clipboard", "-in", "-target", (char *)target, NULL };
-        char **argv = x11 ? x11_argv : wl_argv;
-        execvp(argv[0], argv);
+        const char *storage[32];
+        const char *const *argv = routed_argv((const char *const *)(x11 ? x11_argv : wl_argv), storage, 32);
+        if (argv) execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
 
@@ -330,4 +354,55 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
     int64_t rem = deadline - monotonic_ms();
     reap_child_with_timeout(pid, rem > 100 ? (int)rem : 100, &exit_code);
     return (exit_code == 0) ? 0 : -1;
+}
+
+/* The pin is held until all subprocess I/O finishes, so deletion or resize
+ * cannot remove the server or its Xauthority midway through an operation. */
+static Display *clipboard_scope_begin(const char *id, char *display, size_t display_cap,
+                                       char *authority, size_t authority_cap) {
+    Display *connection = tr_x11_open_display(id);
+    char name[32], file[160];
+    if (!connection) return NULL;
+    if (tr_x11_display_environment(connection, name, sizeof(name), file, sizeof(file)) != 0) {
+        tr_x11_close_display(connection);
+        return NULL;
+    }
+    snprintf(display, display_cap, "DISPLAY=%s", name);
+    snprintf(authority, authority_cap, "XAUTHORITY=%s", file);
+    return connection;
+}
+
+int tr_clipboard_read_for_display(const char *id, char *mime, size_t mime_cap,
+                                  uint8_t **data, size_t *length) {
+    if (!tr_input_use_x11() || !tr_x11_virtual_id(id))
+        return tr_clipboard_read(mime, mime_cap, data, length);
+    if (data) *data = NULL;
+    if (length) *length = 0;
+    char display[64], authority[192];
+    Display *pin = clipboard_scope_begin(id, display, sizeof(display), authority, sizeof(authority));
+    if (!pin) return -1;
+    const char *previous_display = clipboard_display_env, *previous_authority = clipboard_authority_env;
+    clipboard_display_env = display;
+    clipboard_authority_env = authority;
+    int rc = tr_clipboard_read(mime, mime_cap, data, length);
+    clipboard_display_env = previous_display;
+    clipboard_authority_env = previous_authority;
+    tr_x11_close_display(pin);
+    return rc;
+}
+
+int tr_clipboard_write_for_display(const char *id, const char *mime, const uint8_t *data, size_t length) {
+    if (!tr_input_use_x11() || !tr_x11_virtual_id(id))
+        return tr_clipboard_write(mime, data, length);
+    char display[64], authority[192];
+    Display *pin = clipboard_scope_begin(id, display, sizeof(display), authority, sizeof(authority));
+    if (!pin) return -1;
+    const char *previous_display = clipboard_display_env, *previous_authority = clipboard_authority_env;
+    clipboard_display_env = display;
+    clipboard_authority_env = authority;
+    int rc = tr_clipboard_write(mime, data, length);
+    clipboard_display_env = previous_display;
+    clipboard_authority_env = previous_authority;
+    tr_x11_close_display(pin);
+    return rc;
 }

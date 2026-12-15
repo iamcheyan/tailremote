@@ -252,7 +252,13 @@ export function installTouchInput({
       if (event.cancelable) event.preventDefault();
       const g = gesture;
       const touches = event.targetTouches;
-      if (touches.length !== g.count) return;
+      if (touches.length !== g.count) {
+        if (touches.length && g.remainingStart) {
+          const remaining = center(touches);
+          if (Math.hypot(remaining.x - g.remainingStart.x, remaining.y - g.remainingStart.y) >= 12) g.moved = true;
+        }
+        return;
+      }
       const p = center(touches);
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
@@ -303,7 +309,10 @@ export function installTouchInput({
       if (!gesture) return;
       if (event.cancelable) event.preventDefault();
       clearTimeout(holdTimer);
-      if (event.targetTouches.length) return;
+      if (event.targetTouches.length) {
+        gesture.remainingStart = center(event.targetTouches);
+        return;
+      }
       if (gesture.drag) endDrag();
       else if (gesture.kind === 'pinch' || gesture.kind === 'pan') {
         if (!gesture.direct) {
@@ -438,7 +447,7 @@ export function installTouchInput({
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
     moveTrackpad,
     cancelGesture() {
-      clearTimeout(holdTimer);
+      endDrag();
       gesture = null;
     },
     cancelSoftKeyboard,

@@ -149,7 +149,8 @@ static void on_rtc_disconnected(void *userdata) {
     }
     pthread_mutex_unlock(&s->media_mu);
     if (atomic_load(&s->tearing_down)) return;
-    tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
+    tr_input_t *in = s->input ? s->input :
+        (!s->display_id[0] && s->host ? s->host->input : NULL);
     if (in) {
         tr_input_release_all(in);
     }
@@ -200,7 +201,8 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         tr_json_free(root);
         return;
     }
-    tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
+    tr_input_t *in = s->input ? s->input :
+        (!s->display_id[0] && s->host ? s->host->input : NULL);
     const char *type = tr_jv_str(tr_jv_get(root, "type"), "");
     if (strcmp(type, "pointer") == 0 && in) {
         const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
@@ -236,7 +238,8 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
 
     /* Binary input frames from web/input-sender.js (opcodes 0x01..0x06) */
     uint8_t op = data[0];
-    tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
+    tr_input_t *in = s->input ? s->input :
+        (!s->display_id[0] && s->host ? s->host->input : NULL);
 
     if (op == 0x01 && len == 10 && in) {
         /* BIN_MOUSE_MOVE: [0]=1, [1]=mods, [2..3]=u16 x, [4..5]=u16 y, [6..9]=u32 seq */

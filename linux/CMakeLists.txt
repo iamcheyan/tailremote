@@ -17,7 +17,7 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
-pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xfixes xrandr xtst)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xfixes xrandr xtst xscrnsaver)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -113,6 +113,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
   src/capture/tr_capture_x11.c
+  src/capture/tr_capture_x11_virtual.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -126,8 +127,10 @@ set(TR_LINUX_SOURCES
   src/tr_input_keyboard.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
+  src/tr_wayland_dnd_x11.c
   src/tr_wayland_dnd_protocol.c
   src/tr_drop_target_hypr.c
+  src/tr_drop_target_x11.c
   src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
@@ -155,7 +158,7 @@ target_include_directories(tailremote PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.1.0-x11.2")
+  set(TAILREMOTE_VERSION "2.1.0-x11.3")
 endif()
 target_compile_definitions(tailremote PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
@@ -197,6 +200,7 @@ if(BUILD_TESTING)
   add_executable(test_input_x11
     tests/test_input_x11.c
     src/tr_input_x11.c
+    src/capture/tr_capture_x11_virtual.c
     src/tr_clipboard_wayland.c
     src/tr_proc.c
   )
@@ -217,6 +221,7 @@ if(BUILD_TESTING)
     src/capture/tr_capture_displays.c
     src/capture/tr_capture_wayland.c
     src/capture/tr_capture_x11.c
+    src/capture/tr_capture_x11_virtual.c
     src/tr_json.c
     src/tr_proc.c
     ${TR_WL_GENERATED_SRCS}
@@ -236,6 +241,98 @@ if(BUILD_TESTING)
       -s "-screen 0 640x480x24 -extension MIT-SHM" $<TARGET_FILE:test_capture_x11> --fixture)
     set_tests_properties(test_capture_x11_fallback PROPERTIES TIMEOUT 20)
   endif()
+
+  add_executable(test_idle_inhibit_x11
+    tests/test_idle_inhibit_x11.c
+    src/tr_input_x11.c
+    src/capture/tr_capture_x11_virtual.c
+    src/tr_input_wayland.c
+    src/tr_input_keyboard.c
+    ${TR_WL_GENERATED_SRCS}
+    ${TR_WL_GENERATED_HDRS}
+  )
+  target_include_directories(test_idle_inhibit_x11 PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(test_idle_inhibit_x11 PRIVATE _GNU_SOURCE)
+  target_compile_options(test_idle_inhibit_x11 PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+  target_link_libraries(test_idle_inhibit_x11 PRIVATE PkgConfig::X11 PkgConfig::WAYLAND_CLIENT pthread m)
+  if(XVFB_RUN)
+    add_test(NAME test_idle_inhibit_x11 COMMAND ${XVFB_RUN} -a
+      -s "-screen 0 640x480x24" $<TARGET_FILE:test_idle_inhibit_x11> --fixture)
+    add_test(NAME test_idle_inhibit_x11_no_extension COMMAND ${XVFB_RUN} -a
+      -s "-screen 0 640x480x24 -extension MIT-SCREEN-SAVER"
+      $<TARGET_FILE:test_idle_inhibit_x11> --fixture --no-screensaver)
+    set_tests_properties(test_idle_inhibit_x11 test_idle_inhibit_x11_no_extension PROPERTIES TIMEOUT 30)
+  endif()
+
+  foreach(X11_DROP_TEST test_drop_target_x11 test_dnd_x11)
+    add_executable(${X11_DROP_TEST}
+      tests/${X11_DROP_TEST}.c
+      src/tr_drop_target_x11.c src/tr_drop_target_hypr.c src/tr_drop_target_geometry.c
+      src/tr_wayland_dnd.c src/tr_wayland_dnd_x11.c src/tr_wayland_dnd_protocol.c
+      src/capture/tr_capture_displays.c src/capture/tr_capture_hypr.c
+      src/capture/tr_capture_wayland.c src/capture/tr_capture_x11.c
+      src/capture/tr_capture_x11_virtual.c
+      src/tr_proc.c src/tr_json.c
+      ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+    target_include_directories(${X11_DROP_TEST} PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(${X11_DROP_TEST} PRIVATE _GNU_SOURCE)
+    target_compile_options(${X11_DROP_TEST} PRIVATE -Wall -Wextra -Werror -UNDEBUG
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+    target_link_libraries(${X11_DROP_TEST} PRIVATE PkgConfig::X11 PkgConfig::WAYLAND_CLIENT pthread dl m)
+    if(XVFB_RUN)
+      add_test(NAME ${X11_DROP_TEST} COMMAND ${XVFB_RUN} -a -s "-screen 0 640x480x24"
+        ${CMAKE_COMMAND} -E env TAILREMOTE_TEST_X11=1 TAILREMOTE_BACKEND=x11
+        $<TARGET_FILE:${X11_DROP_TEST}>)
+      set_tests_properties(${X11_DROP_TEST} PROPERTIES TIMEOUT 30)
+    endif()
+  endforeach()
+
+  add_executable(test_virtual_x11
+    tests/test_virtual_x11.c src/tr_input_x11.c src/tr_clipboard_wayland.c
+    src/capture/tr_capture_displays.c src/capture/tr_capture_hypr.c
+    src/capture/tr_capture_wayland.c src/capture/tr_capture_x11.c
+    src/capture/tr_capture_x11_virtual.c src/tr_proc.c src/tr_json.c
+    ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+  target_include_directories(test_virtual_x11 PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(test_virtual_x11 PRIVATE _GNU_SOURCE)
+  target_compile_options(test_virtual_x11 PRIVATE -Wall -Wextra -Werror -UNDEBUG
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+  target_link_libraries(test_virtual_x11 PRIVATE PkgConfig::X11 PkgConfig::WAYLAND_CLIENT pthread dl m)
+  find_program(XFWM4_EXECUTABLE xfwm4)
+  find_program(XTERM_EXECUTABLE xterm)
+  find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+  if(XVFB_RUN AND XFWM4_EXECUTABLE AND XTERM_EXECUTABLE AND DBUS_RUN_SESSION_EXECUTABLE)
+    add_test(NAME test_virtual_x11 COMMAND ${XVFB_RUN} -a -s "-screen 0 640x480x24"
+      $<TARGET_FILE:test_virtual_x11> --fixture)
+    set_tests_properties(test_virtual_x11 PROPERTIES TIMEOUT 45)
+  endif()
+
+  find_program(THUNAR_EXECUTABLE thunar)
+  if(XVFB_RUN AND THUNAR_EXECUTABLE AND DBUS_RUN_SESSION_EXECUTABLE)
+    add_test(NAME test_dnd_x11_thunar COMMAND ${XVFB_RUN} -a -s "-screen 0 800x600x24"
+      ${CMAKE_COMMAND} -E env TAILREMOTE_TEST_X11=1 sh
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dnd_x11_thunar.sh" $<TARGET_FILE:test_dnd_x11>)
+    set_tests_properties(test_dnd_x11_thunar PROPERTIES TIMEOUT 30)
+  endif()
+
+  if(PIPEWIRE_FOUND)
+    # Explicit live fixture only: needs a running PipeWire output and test tone.
+    add_executable(test_audio_pipewire tests/test_audio_pipewire.c src/tr_audio_pipewire.c)
+    target_include_directories(test_audio_pipewire PRIVATE include "${TR_SHARED_DIR}")
+    target_compile_definitions(test_audio_pipewire PRIVATE _GNU_SOURCE TAILREMOTE_HAS_PIPEWIRE=1)
+    target_compile_options(test_audio_pipewire PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    target_link_libraries(test_audio_pipewire PRIVATE tailopus PkgConfig::PIPEWIRE pthread dl m)
+  endif()
+
+  add_executable(test_sleep_inhibit tests/test_sleep_inhibit.c src/tr_omarchy.c src/tr_proc.c)
+  target_include_directories(test_sleep_inhibit PRIVATE include src)
+  target_compile_definitions(test_sleep_inhibit PRIVATE _GNU_SOURCE)
+  target_compile_options(test_sleep_inhibit PRIVATE -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+  target_link_options(test_sleep_inhibit PRIVATE -Wl,--gc-sections)
+  target_link_libraries(test_sleep_inhibit PRIVATE pthread m)
+  add_test(NAME test_sleep_inhibit COMMAND test_sleep_inhibit)
+  set_tests_properties(test_sleep_inhibit PROPERTIES TIMEOUT 15)
 
   add_executable(test_transfer_pacer tests/test_transfer_pacer.c)
   add_test(NAME test_transfer_pacer COMMAND test_transfer_pacer)

@@ -199,11 +199,16 @@ export function installClipboard({ getCurrent, getHostName, showTransferToast, h
     }
   }
 
+  function sessionHeaders() {
+    const id = typeof getCurrent === 'function' ? getCurrent()?.id : null;
+    return typeof id === 'string' && id ? { 'X-TailRemote-Session': id } : {};
+  }
+
   async function fetchClipboardJson(method = 'GET', body, signal) {
     const response = await fetch('/api/clipboard', {
       method,
       cache: 'no-store',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: body === undefined ? sessionHeaders() : { 'Content-Type': 'application/json', ...sessionHeaders() },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
@@ -253,7 +258,7 @@ export function installClipboard({ getCurrent, getHostName, showTransferToast, h
     pendingRemoteAfterPostSessionKey = null;
     clipboardGetDirty = false;
     try { clipboardGetAbort?.abort(); } catch {}
-    const commitRes = await api('/api/clipboard', 'POST', payload);
+    const commitRes = await api('/api/clipboard', 'POST', payload, sessionHeaders());
     if (commitSess && activeSessionKey() === commitSess && commitVersion === remoteClipboardVersion) {
       remoteOwnsClipboard = false;
       leftSinceRemoteOwnership = false;
@@ -324,7 +329,7 @@ export function installClipboard({ getCurrent, getHostName, showTransferToast, h
       clipboardPostInFlight++;
       try {
         if (local.kind === 'files') {
-          await uploadPastedFiles(local.files);
+          await uploadPastedFiles(local.files, sessionHeaders());
         } else if (local.kind === 'html') {
           await fetchClipboardJson('POST', { html: local.html, text: local.text });
         } else if (local.kind === 'text') {

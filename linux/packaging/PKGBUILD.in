@@ -6,9 +6,14 @@ pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tails
 arch=('x86_64' 'aarch64')
 url="https://github.com/LewisOrton/tailremote"
 license=('AGPL-3.0-only')
-depends=('wayland' 'libpipewire' 'wl-clipboard' 'curl' 'openssl' 'libx11' 'libxext' 'libxfixes' 'libxrandr' 'libxtst' 'xclip')
+depends=('wayland' 'libpipewire' 'wl-clipboard' 'curl' 'openssl' 'libx11' 'libxext' 'libxfixes' 'libxrandr' 'libxtst' 'libxss' 'xclip')
 optdepends=(
     'hyprland: dynamic drag-drop folder probing and Wayland desktop integration'
+    'xorg-server-xvfb: independent X11 virtual desktop'
+    'xfwm4: virtual desktop window manager'
+    'xterm: initial terminal on virtual desktop'
+    'dbus: private virtual desktop session'
+    'systemd: idle and sleep inhibition'
     'libnotify: desktop connection notifications via notify-send'
     'waybar: Omarchy status bar module'
     'tailscale: zero-config Tailnet HTTPS access'

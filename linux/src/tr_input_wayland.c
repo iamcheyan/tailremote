@@ -606,7 +606,10 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
         return;
     }
 
-    if (in->x11) return; /* Never call compositor APIs for X11. */
+    if (in->x11) {
+        tr_input_x11_set_idle_inhibit(in->x11, active);
+        return;
+    }
     pthread_mutex_lock(&in->lock);
     if (in->display && in->idle_mgr && in->compositor) {
         if (active) {
