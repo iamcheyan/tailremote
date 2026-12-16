@@ -46,6 +46,20 @@
 
 This fork supports existing X11 desktops, including Debian/Xfce and XRDP sessions, while keeping the original Wayland backend. It includes touch input, PipeWire audio, native XDND file drops, connected-only sleep inhibition and an optional independent Xvfb virtual desktop. The virtual desktop does not resize or extend the existing XRDP session. See **[X11 build, testing and deployment instructions](docs/X11.md)** for dependencies and limitations. The X11 host uses the same browser viewer, TailRTC transport and hardware encoders; the native Hub panel remains Wayland-only.
 
+## Real-World Benchmark
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-apps-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-apps-light.svg" />
+  <img src="docs/assets/bench-apps-dark.svg" width="900" alt="TailRemote 9-App Benchmark (240 ms RTT)" />
+</picture>
+
+<sub>**[▶ 4K60 Video](https://www.youtube.com/watch?v=Bq3B-bukrRM)** · **[Full Report](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** · **[Benchmark Repo](https://github.com/LewisOrton/remote-desktop-benchmark)**</sub>
+</div>
+
+<br />
+
 ## Quick Start
 
 Ask your agent to install it:

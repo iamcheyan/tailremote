@@ -158,7 +158,7 @@ target_include_directories(tailremote PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.1.0-x11.4")
+  set(TAILREMOTE_VERSION "2.1.0-x11.5")
 endif()
 target_compile_definitions(tailremote PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
