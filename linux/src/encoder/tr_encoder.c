@@ -26,6 +26,11 @@ extern void tr_vaapi_destroy(void *ctx);
 extern bool tr_vaapi_supports_hevc(void);
 extern bool tr_vaapi_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t vendor_cap);
 #endif
+extern void *tr_software_create(const tr_encoder_cfg_t *, tr_packet_cb, void *);
+extern int tr_software_encode(void *, const tr_frame_t *, bool);
+extern int tr_software_set_bitrate(void *, uint32_t);
+extern const char *tr_software_backend_name(const void *);
+extern void tr_software_destroy(void *);
 
 typedef struct tr_encoder_ops {
     void *(*create)(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
@@ -56,11 +61,18 @@ static const tr_encoder_ops_t k_vaapi_ops = {
 };
 #endif
 
+static const tr_encoder_ops_t k_software_ops = {
+    .create = tr_software_create, .encode = tr_software_encode,
+    .set_bitrate = tr_software_set_bitrate, .backend_name = tr_software_backend_name,
+    .destroy = tr_software_destroy,
+};
+
 static const tr_encoder_ops_t *const k_backends[] = {
     &k_nvenc_ops,
 #ifdef TAILREMOTE_HAS_VAAPI
     &k_vaapi_ops,
 #endif
+    &k_software_ops,
 };
 
 struct tr_encoder {
@@ -139,6 +151,8 @@ void tr_encoder_probe(tr_encoder_probe_t *out) {
         return;
     }
 #endif
+    out->backend = "software";
+    out->h264 = true;
 }
 
 void tr_encoder_destroy(tr_encoder_t *enc) {

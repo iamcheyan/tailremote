@@ -122,6 +122,7 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_bitstream.c
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
+  src/encoder/tr_encoder_software.c
   src/tr_input_wayland.c
   src/tr_input_x11.c
   src/tr_input_keyboard.c
@@ -177,6 +178,8 @@ target_link_options(tailremote PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
+pkg_check_modules(X264 REQUIRED IMPORTED_TARGET x264)
+target_link_libraries(tailremote PRIVATE PkgConfig::X264)
 target_link_libraries(tailremote PRIVATE
   tailrtc
   tailopus
