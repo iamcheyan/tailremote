@@ -44,7 +44,7 @@
 
 ## X11 support in this fork
 
-This fork supports existing X11 desktops, including Debian/Xfce and XRDP sessions, while keeping the original Wayland backend. It includes touch input, PipeWire audio, native XDND file drops, connected-only sleep inhibition and an optional independent Xvfb virtual desktop. The virtual desktop does not resize or extend the existing XRDP session. See **[X11 build, testing and deployment instructions](docs/X11.md)** for dependencies and limitations. The X11 host uses the same browser viewer, TailRTC transport and hardware encoders; the native Hub panel remains Wayland-only.
+Upstream [LewisOrton/tailremote](https://github.com/LewisOrton/tailremote) does not provide Linux X11 desktop support. This fork was created to add it, while keeping the upstream project’s Wayland backend and shared TailRemote browser viewer and transport. The Linux X11 host supports existing Xorg desktops, including Debian/Xfce and XRDP sessions. It includes touch input, PipeWire audio, native XDND file drops, connected-only sleep inhibition and an optional independent Xvfb virtual desktop. The virtual desktop does not resize or extend the existing XRDP session. See **[X11 build, testing and deployment instructions](docs/X11.md)** for dependencies and limitations. The X11 host uses the same browser viewer, TailRTC transport and hardware encoders; the native Hub panel remains Wayland-only.
 
 ## Real-World Benchmark
 
