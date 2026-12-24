@@ -85,7 +85,7 @@ jobs:
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             libssl-dev libwayland-dev wayland-protocols libpipewire-0.3-dev \
             libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libxss-dev \
-            libva-dev libdrm-dev libgbm-dev xclip xvfb xauth xfwm4 xterm dbus-x11 thunar python3
+            libva-dev libdrm-dev libgbm-dev libx264-dev xclip xvfb xauth xfwm4 xterm dbus-x11 thunar python3
       - name: Build and run tests
         run: |
           cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -105,7 +105,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire \
             curl openssl bzip2 tar python libx11 libxext libxfixes libxrandr libxtst libxss \
-            xclip xorg-server-xvfb xorg-xauth xfwm4 xterm dbus thunar
+            x264 xclip xorg-server-xvfb xorg-xauth xfwm4 xterm dbus thunar
 
       - name: Build and test Linux host
         run: |
