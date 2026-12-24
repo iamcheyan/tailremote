@@ -37,12 +37,29 @@ struct HubState: Equatable {
     let updaterState: AppUpdater.State
     let appVersion: String
 
+    static func activeDirectIP(
+        enabled: Bool,
+        token: String,
+        interfaces: [DirectNetworkInterface],
+        selectedAddress: String
+    ) -> String? {
+        guard enabled, !token.isEmpty else { return nil }
+        return interfaces.first(where: { $0.address == selectedAddress })?.address
+            ?? interfaces.first?.address
+    }
+
     var directShareURL: String? {
-        guard directEnabled, !directToken.isEmpty else { return nil }
-        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
-            ?? directInterfaces.first?.address
-        guard let ip else { return nil }
-        return DirectNetwork.shareURL(ip: ip, port: directPort, token: directToken)
+        Self.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.shareURL(ip: $0, port: directPort, token: directToken) }
+    }
+
+    var directQRURL: String? {
+        Self.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
     }
 }
 
@@ -50,10 +67,30 @@ struct HubState: Equatable {
 final class HubViewModel {
     private let host: HostController
     let updater: AppUpdater
-    private let onSyncTailnet: () async -> Void
-    private let onOpenPeer: (DesktopPeer) async -> Void
+    private let onSyncTailnet: (@escaping @MainActor () -> Void) -> Void
+    private let onOpenPeer: (DesktopPeer) -> Void
     private let onPeersUpdated: ([DesktopPeer]) -> Void
     private let readRecent: () -> [String: String]
+
+    struct ServiceHooks {
+        var launchAtLoginStatus: @MainActor () -> SMAppService.Status = { SMAppService.mainApp.status }
+        var setLaunchAtLogin: @MainActor (Bool) async throws -> Void = { enabled in
+            if enabled { try SMAppService.mainApp.register() }
+            else { try await SMAppService.mainApp.unregister() }
+        }
+        var lockScreenStatus: @MainActor () -> SMAppService.Status = { PrivilegedDaemonService.service.status }
+        var setLockScreen: @MainActor (Bool) throws -> Void = { try PrivilegedDaemonService.setEnabled($0) }
+        var openLoginItemsSettings: @MainActor () -> Void = { SMAppService.openSystemSettingsLoginItems() }
+        var presentError: @MainActor (
+            _ tag: String,
+            _ title: String,
+            _ summary: String,
+            _ context: String,
+            _ rawError: String,
+            _ status: String
+        ) -> Void = NonModalAlert.presentError
+    }
+    var serviceHooks = ServiceHooks()
 
     var onChange: ((HubState) -> Void)?
     private var batchDepth = 0
@@ -154,28 +191,34 @@ final class HubViewModel {
 
     private var directInFlight = false
     private var desiredDirectEnabled: Bool?
-    private var copyResetTask: Task<Void, Never>?
-    private var directCopyResetTask: Task<Void, Never>?
-    private var peerCopyResetTask: Task<Void, Never>?
-    private var aiCopyResetTask: Task<Void, Never>?
+    private var copyResetWork: DispatchWorkItem?
+    private var directCopyResetWork: DispatchWorkItem?
+    private var peerCopyResetWork: DispatchWorkItem?
+    private var aiCopyResetWork: DispatchWorkItem?
 
     enum ShareTab: Equatable {
         case tailscale, direct
     }
 
     var directShareURL: String? {
-        guard directEnabled, !directToken.isEmpty else { return nil }
-        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
-            ?? directInterfaces.first?.address
-        guard let ip else { return nil }
-        return DirectNetwork.shareURL(ip: ip, port: directPort, token: directToken)
+        HubState.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.shareURL(ip: $0, port: directPort, token: directToken) }
+    }
+
+    var directQRURL: String? {
+        HubState.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
     }
 
     init(
         host: HostController,
         updater: AppUpdater? = nil,
-        onSyncTailnet: @escaping () async -> Void,
-        onOpenPeer: @escaping (DesktopPeer) async -> Void,
+        onSyncTailnet: @escaping (@escaping @MainActor () -> Void) -> Void,
+        onOpenPeer: @escaping (DesktopPeer) -> Void,
         onPeersUpdated: @escaping ([DesktopPeer]) -> Void,
         readRecent: @escaping () -> [String: String]
     ) {
@@ -189,12 +232,12 @@ final class HubViewModel {
     }
 
     deinit {
-        copyResetTask?.cancel()
-        directCopyResetTask?.cancel()
-        peerCopyResetTask?.cancel()
-        aiCopyResetTask?.cancel()
-        for task in wakeFeedbackTasks.values {
-            task.cancel()
+        copyResetWork?.cancel()
+        directCopyResetWork?.cancel()
+        peerCopyResetWork?.cancel()
+        aiCopyResetWork?.cancel()
+        for work in wakeFeedbackWork.values {
+            work.cancel()
         }
     }
 
@@ -261,8 +304,8 @@ final class HubViewModel {
             let perms = PlatformPermissions.status()
             screenRecording = perms["screen"] ?? false
             accessibility = perms["control"] ?? false
-            launchAtLogin = SMAppService.mainApp.status == .enabled
-            lockScreenAccess = PrivilegedDaemonService.isEnabled
+            launchAtLogin = serviceHooks.launchAtLoginStatus() == .enabled
+            lockScreenAccess = serviceHooks.lockScreenStatus() == .enabled
             let prevConnections = connections
             connections = host.media.sessionCount
             if prevConnections == 0 && connections > 0 {
@@ -286,12 +329,20 @@ final class HubViewModel {
     private var peerViewingUpdates: [String: (viewing: Bool, epoch: UInt64)] = [:]
     private var refreshInFlight = false
 
-    func refreshPeers(skipSync: Bool = false, background: Bool = false) async {
+    func refreshPeers(
+        skipSync: Bool = false,
+        background: Bool = false,
+        completion: (@MainActor () -> Void)? = nil
+    ) {
         if background && host.access == nil && directEnabled {
+            completion?()
             return
         }
         updater.checkIfStale()
-        guard !refreshInFlight else { return }
+        guard !refreshInFlight else {
+            completion?()
+            return
+        }
         refreshInFlight = true
         let silentRetry = background && discoveryError != nil && peers.isEmpty
         let startEpoch = viewingEpoch
@@ -301,51 +352,72 @@ final class HubViewModel {
                 discoveryError = nil
             }
         }
-        defer {
-            refreshInFlight = false
-            discovering = false
+        let finish: @MainActor () -> Void = { [weak self] in
+            self?.refreshInFlight = false
+            self?.discovering = false
+            completion?()
         }
-        if !skipSync {
-            await onSyncTailnet()
-        }
-        guard let access = host.access else {
-            performBatch {
-                peers = []
-                discoveryError = host.networkError
+        let afterSync: @MainActor () -> Void = { [weak self] in
+            guard let self else {
+                completion?()
+                return
             }
-            onPeersUpdated([])
-            return
-        }
-        let onPartial: (@Sendable ([DesktopPeer]) -> Void)?
-        if peers.isEmpty {
-            onPartial = { [weak self] partial in
-                _ = Task { @MainActor [weak self] in
-                    guard let self, self.refreshInFlight, partial.count > self.peers.count else { return }
-                    let merged = self.reconcileViewing(partial, since: startEpoch)
-                    self.performBatch {
-                        self.discoveryError = nil
-                        self.peers = merged
-                    }
-                    self.onPeersUpdated(merged)
+            guard let access = self.host.access else {
+                self.performBatch {
+                    self.peers = []
+                    self.discoveryError = self.host.networkError
                 }
+                self.onPeersUpdated([])
+                finish()
+                return
             }
-        } else {
-            onPartial = nil
-        }
-        do {
-            let found = try await PeerDiscovery.discover(
-                recent: readRecent(),
+            let onPartial: (@Sendable ([DesktopPeer]) -> Void)?
+            if self.peers.isEmpty {
+                onPartial = { [weak self] partial in
+                    DispatchQueue.main.async {
+                        guard let self, self.refreshInFlight, partial.count > self.peers.count else { return }
+                        let merged = self.reconcileViewing(partial, since: startEpoch)
+                        self.performBatch {
+                            self.discoveryError = nil
+                            self.peers = merged
+                        }
+                        self.onPeersUpdated(merged)
+                    }
+                }
+            } else {
+                onPartial = nil
+            }
+            PeerDiscovery.discover(
+                recent: self.readRecent(),
                 nodes: access.peers,
                 onPartial: onPartial
-            )
-            let merged = reconcileViewing(found, since: startEpoch)
-            performBatch {
-                discoveryError = nil
-                peers = merged
+            ) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else {
+                        completion?()
+                        return
+                    }
+                    switch result {
+                    case .success(let found):
+                        let merged = self.reconcileViewing(found, since: startEpoch)
+                        self.performBatch {
+                            self.discoveryError = nil
+                            self.peers = merged
+                        }
+                        self.onPeersUpdated(merged)
+                    case .failure(let error):
+                        self.discoveryError = error.localizedDescription
+                    }
+                    finish()
+                }
             }
-            onPeersUpdated(merged)
-        } catch {
-            discoveryError = error.localizedDescription
+        }
+        if skipSync {
+            afterSync()
+        } else {
+            onSyncTailnet {
+                afterSync()
+            }
         }
     }
 
@@ -369,12 +441,12 @@ final class HubViewModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(remoteURL, forType: .string)
         copied = true
-        copyResetTask?.cancel()
-        copyResetTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled, let self else { return }
-            self.copied = false
+        copyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.copied = false
         }
+        copyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 
     func setDirectEnabled(_ enabled: Bool) {
@@ -382,49 +454,49 @@ final class HubViewModel {
         desiredDirectEnabled = enabled
         guard !directInFlight else { return }
         directInFlight = true
-        Task { [weak self] in
+        drainDirectEnabled()
+    }
+
+    private func drainDirectEnabled() {
+        guard let target = desiredDirectEnabled else {
+            directInFlight = false
+            refreshLocal()
+            return
+        }
+        desiredDirectEnabled = nil
+        host.updateDirect(enabled: target) { [weak self] result in
             guard let self else { return }
-            defer {
-                self.directInFlight = false
-                self.refreshLocal()
-            }
-            while let target = self.desiredDirectEnabled {
-                self.desiredDirectEnabled = nil
-                do {
-                    _ = try await self.host.updateDirect(enabled: target)
-                    self.performBatch {
-                        self.directPort = self.host.directConfig.port
-                        self.directToken = self.host.directConfig.token
-                        self.directError = self.host.directError
-                    }
-                } catch {
-                    NSLog("TailRemote Direct Network: %@", error.localizedDescription)
-                    self.directError = error.localizedDescription
+            switch result {
+            case .success:
+                self.performBatch {
+                    self.directPort = self.host.directConfig.port
+                    self.directToken = self.host.directConfig.token
+                    self.directError = self.host.directError
                 }
+            case .failure(let error):
+                NSLog("TailRemote Direct Network: %@", error.localizedDescription)
+                self.directError = error.localizedDescription
             }
+            self.drainDirectEnabled()
         }
     }
 
     func rotateDirectToken() {
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                _ = try await self.host.updateDirect(rotateToken: true)
-            } catch {
+        host.updateDirect(rotateToken: true) { [weak self] result in
+            if case .failure(let error) = result {
                 NSLog("TailRemote Direct Network: %@", error.localizedDescription)
             }
-            self.refreshLocal()
+            self?.refreshLocal()
         }
     }
 
-    func setDirectPort(_ port: UInt16) async -> String? {
-        do {
-            _ = try await host.updateDirect(port: port)
-            refreshLocal()
-            return nil
-        } catch {
-            refreshLocal()
-            return error.localizedDescription
+    func setDirectPort(_ port: UInt16, completion: @escaping @MainActor (String?) -> Void) {
+        host.updateDirect(port: port) { [weak self] result in
+            self?.refreshLocal()
+            switch result {
+            case .success: completion(nil)
+            case .failure(let error): completion(error.localizedDescription)
+            }
         }
     }
 
@@ -433,12 +505,12 @@ final class HubViewModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(directShareURL, forType: .string)
         directCopied = true
-        directCopyResetTask?.cancel()
-        directCopyResetTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled, let self else { return }
-            self.directCopied = false
+        directCopyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.directCopied = false
         }
+        directCopyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 
     func copyPeerURL(_ peer: DesktopPeer) {
@@ -446,12 +518,12 @@ final class HubViewModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
         copiedPeerID = peer.id
-        peerCopyResetTask?.cancel()
-        peerCopyResetTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.copiedPeerID = nil
+        peerCopyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.copiedPeerID = nil
         }
+        peerCopyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     func copyTroubleshootingForAI(_ target: HubState.AICopyTarget) {
@@ -470,14 +542,13 @@ final class HubViewModel {
             AITroubleshoot.copyPrompt(context: "Tailscale peer discovery", error: err, status: status)
         }
         aiCopiedTarget = target
-        aiCopyResetTask?.cancel()
-        aiCopyResetTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard !Task.isCancelled, let self else { return }
-            if self.aiCopiedTarget == target {
-                self.aiCopiedTarget = nil
-            }
+        aiCopyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.aiCopiedTarget == target else { return }
+            self.aiCopiedTarget = nil
         }
+        aiCopyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
     }
 
     func requestPermission(_ kind: String) {
@@ -485,28 +556,112 @@ final class HubViewModel {
         refreshLocal()
     }
 
+    @MainActor
+    private enum ServiceSetting {
+        case launchAtLogin
+        case remoteUnlock
+
+        var logLabel: String {
+            self == .launchAtLogin ? "TailRemote login item" : "TailRemote daemon"
+        }
+        var alertTag: String {
+            self == .launchAtLogin ? "launch-at-login-error" : "remote-unlock-error"
+        }
+        var alertTitleKey: String {
+            self == .launchAtLogin ? "alert.launchAtLoginFailed" : "alert.remoteUnlockFailed"
+        }
+        var alertSummaryKey: String {
+            self == .launchAtLogin ? "alert.launchAtLoginSummary" : "alert.remoteUnlockSummary"
+        }
+        var aiContext: String {
+            self == .launchAtLogin ? "Launch at Login (SMAppService.mainApp)" : "Remote Unlock (SMAppService.daemon)"
+        }
+        var extraStatus: String {
+            self == .launchAtLogin ? "" : ", plist=\(PrivilegedDaemonService.plistName)"
+        }
+    }
+
+    static func serviceStatusName(_ status: SMAppService.Status) -> String {
+        switch status {
+        case .notRegistered: return "notRegistered"
+        case .enabled: return "enabled"
+        case .requiresApproval: return "requiresApproval"
+        case .notFound: return "notFound"
+        @unknown default: return "unknown(\(status.rawValue))"
+        }
+    }
+
+    private func handleServiceToggleResult(
+        _ setting: ServiceSetting,
+        enabled: Bool,
+        error: Error?,
+        status: SMAppService.Status
+    ) {
+        let statusName = Self.serviceStatusName(status)
+        let inApplications = Bundle.main.bundleURL.standardizedFileURL.path.hasPrefix("/Applications/")
+        let diagStatus = "action=\(enabled ? "enable" : "disable"), status=\(statusName), inApplications=\(inApplications)\(setting.extraStatus)"
+        let needsApproval = enabled && status == .requiresApproval
+
+        if error != nil || needsApproval {
+            if let error {
+                NSLog("%@: %@", setting.logLabel, error.localizedDescription)
+            }
+            if needsApproval {
+                serviceHooks.openLoginItemsSettings()
+            }
+            let rawError: String
+            if let error {
+                let nsError = error as NSError
+                rawError = "\(nsError.domain) (\(nsError.code)): \(error.localizedDescription)"
+            } else {
+                rawError = "SMAppService requires user approval in System Settings (status=requiresApproval)"
+            }
+            serviceHooks.presentError(
+                setting.alertTag,
+                AppLanguage.t(setting.alertTitleKey),
+                AppLanguage.t(needsApproval ? "alert.loginItemRequiresApproval" : setting.alertSummaryKey),
+                setting.aiContext,
+                rawError,
+                diagStatus
+            )
+        }
+        refreshLocal()
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
         Task { [weak self] in
             guard let self else { return }
+            var caught: Error?
             do {
-                if enabled { try SMAppService.mainApp.register() }
-                else { try await SMAppService.mainApp.unregister() }
+                try await self.serviceHooks.setLaunchAtLogin(enabled)
             } catch {
-                NSLog("TailRemote login item: %@", error.localizedDescription)
+                caught = error
             }
-            self.refreshLocal()
+            PlatformStatusCache.shared.invalidate()
+            self.handleServiceToggleResult(
+                .launchAtLogin,
+                enabled: enabled,
+                error: caught,
+                status: self.serviceHooks.launchAtLoginStatus()
+            )
         }
     }
 
     func setLockScreenAccess(_ enabled: Bool) {
-        Task { [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            var caught: Error?
             do {
-                try PrivilegedDaemonService.setEnabled(enabled)
+                try self.serviceHooks.setLockScreen(enabled)
             } catch {
-                NSLog("TailRemote daemon: %@", error.localizedDescription)
+                caught = error
             }
-            self.refreshLocal()
+            self.handleServiceToggleResult(
+                .remoteUnlock,
+                enabled: enabled,
+                error: caught,
+                status: self.serviceHooks.lockScreenStatus()
+            )
         }
     }
 
@@ -530,16 +685,12 @@ final class HubViewModel {
             return (peer.id, url)
         }
         guard !targets.isEmpty else { return }
-        Task { [weak self] in
-            await withTaskGroup(of: (String, Bool?).self) { group in
-                for (id, url) in targets {
-                    group.addTask { (id, await PeerDiscovery.probeViewing(url: url)) }
-                }
-                for await (id, viewing) in group {
-                    guard let self, let viewing else { continue }
-                    if !self.connectingPeerIDs.contains(id) {
-                        self.setPeerViewing(id: id, viewing: viewing)
-                    }
+        for (id, url) in targets {
+            PeerDiscovery.probeViewing(url: url) { [weak self] viewing in
+                guard let viewing else { return }
+                DispatchQueue.main.async {
+                    guard let self, !self.connectingPeerIDs.contains(id) else { return }
+                    self.setPeerViewing(id: id, viewing: viewing)
                 }
             }
         }
@@ -551,12 +702,10 @@ final class HubViewModel {
 
     func connect(to peer: DesktopPeer) {
         guard !connectingPeerIDs.contains(peer.id) else { return }
-        Task { [weak self] in
-            await self?.onOpenPeer(peer)
-        }
+        onOpenPeer(peer)
     }
 
-    private var wakeFeedbackTasks: [String: Task<Void, Never>] = [:]
+    private var wakeFeedbackWork: [String: DispatchWorkItem] = [:]
 
     func wake(peer: DesktopPeer) {
         guard !peer.available, !peer.lan.isEmpty, !wakingPeerIDs.contains(peer.id) else { return }
@@ -566,39 +715,45 @@ final class HubViewModel {
         let localName = deviceName
         wakingPeerIDs.append(peerID)
         peerWakeFeedback[peerID] = nil
-        wakeFeedbackTasks[peerID]?.cancel()
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.wakingPeerIDs.removeAll { $0 == peerID } }
-            do {
-                let result = try await WakeOnLAN.wakeInterfaces(
+        wakeFeedbackWork[peerID]?.cancel()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let wakeResult = Result {
+                try WakeOnLAN.wakeInterfaces(
                     targetLANs,
                     onlinePeers: onlineSnapshot,
                     localDeviceName: localName
                 )
-                let msg = AppLanguage.shared.t("devices.wakeSentVia", ["host": result.via])
-                self.peerWakeFeedback[peerID] = WakeFeedback(message: msg, isError: false)
-                self.wakeFeedbackTasks[peerID] = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(4))
-                    guard !Task.isCancelled, let self else { return }
-                    self.peerWakeFeedback[peerID] = nil
-                    await self.refreshPeers(skipSync: false, background: true)
-                }
-            } catch {
-                let raw = error.localizedDescription
-                let key = (raw.contains("no online TailRemote peer") || raw.contains("Not on "))
-                    ? "devices.wakeNoRelay"
-                    : "devices.wakeFailed"
-                let msg = AppLanguage.shared.t(key)
-                self.peerWakeFeedback[peerID] = WakeFeedback(
-                    message: msg,
-                    isError: true,
-                    detail: raw.isEmpty ? nil : raw
-                )
-                self.wakeFeedbackTasks[peerID] = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(5))
-                    guard !Task.isCancelled, let self else { return }
-                    self.peerWakeFeedback[peerID] = nil
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.wakingPeerIDs.removeAll { $0 == peerID }
+                switch wakeResult {
+                case .success(let result):
+                    let msg = AppLanguage.shared.t("devices.wakeSentVia", ["host": result.via])
+                    self.peerWakeFeedback[peerID] = WakeFeedback(message: msg, isError: false)
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self else { return }
+                        self.peerWakeFeedback[peerID] = nil
+                        self.refreshPeers(skipSync: false, background: true)
+                    }
+                    self.wakeFeedbackWork[peerID] = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
+                case .failure(let error):
+                    let raw = error.localizedDescription
+                    let key = (raw.contains("no online TailRemote peer") || raw.contains("Not on "))
+                        ? "devices.wakeNoRelay"
+                        : "devices.wakeFailed"
+                    let msg = AppLanguage.shared.t(key)
+                    self.peerWakeFeedback[peerID] = WakeFeedback(
+                        message: msg,
+                        isError: true,
+                        detail: raw.isEmpty ? nil : raw
+                    )
+                    let work = DispatchWorkItem { [weak self] in
+                        self?.peerWakeFeedback[peerID] = nil
+                    }
+                    self.wakeFeedbackWork[peerID] = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
                 }
             }
         }

@@ -155,11 +155,12 @@ extension HostHTTPServerTests {
         try await withServer(
             downloadLookup: { token in token == "bench" ? (downloadURL, "bench.bin") : nil },
             pacer: pacer
-        ) { _, benchPort in
+        ) { benchServer, benchPort in
             let benchOrigin = "http://127.0.0.1:\(benchPort)"
 
             let config = URLSessionConfiguration.ephemeral
             config.httpMaximumConnectionsPerHost = 8
+            config.httpAdditionalHeaders = [LocalKeyStore.headerName: benchServer.localKey]
             let session = URLSession(configuration: config)
             defer { session.invalidateAndCancel() }
 
@@ -173,6 +174,7 @@ extension HostHTTPServerTests {
 
             let dlStart = DispatchTime.now().uptimeNanoseconds
             let (dlFile, dlResp) = try await session.download(from: URL(string: "\(benchOrigin)/api/files/download?token=bench")!)
+            defer { try? FileManager.default.removeItem(at: dlFile) }
             let dlSec = Double(DispatchTime.now().uptimeNanoseconds - dlStart) / 1_000_000_000.0
             XCTAssertEqual((dlResp as? HTTPURLResponse)?.statusCode, 200)
             XCTAssertEqual(digest(try Data(contentsOf: dlFile)), baselineDigest)
@@ -217,6 +219,7 @@ extension HostHTTPServerTests {
             async let yieldUpload: (Data, URLResponse) = session.upload(for: frozenYieldUpReq, fromFile: yieldUploadSource)
 
             let (yDlFile, yDlResp) = try await yieldDownload
+            defer { try? FileManager.default.removeItem(at: yDlFile) }
             let (yUlData, yUlResp) = try await yieldUpload
             let yieldSec = Double(DispatchTime.now().uptimeNanoseconds - yieldStart) / 1_000_000_000.0
 
@@ -242,6 +245,7 @@ extension HostHTTPServerTests {
             try recoveryData.write(to: downloadURL)
             let recStart = DispatchTime.now().uptimeNanoseconds
             let (recFile, recResp) = try await session.download(from: URL(string: "\(benchOrigin)/api/files/download?token=bench")!)
+            defer { try? FileManager.default.removeItem(at: recFile) }
             let recSec = Double(DispatchTime.now().uptimeNanoseconds - recStart) / 1_000_000_000.0
             XCTAssertEqual((recResp as? HTTPURLResponse)?.statusCode, 200)
             XCTAssertEqual(digest(try Data(contentsOf: recFile)), digest(recoveryData))
@@ -252,13 +256,16 @@ extension HostHTTPServerTests {
     }
 
     func testHTTPTransferPacerConcurrentMultiConnectionStress() async throws {
-        let pacer = HTTPTransferPacer()
+        let clockOffset = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+        let pacer = HTTPTransferPacer(nowNs: {
+            DispatchTime.now().uptimeNanoseconds &+ clockOffset.withLock { $0 }
+        })
         let directory = uploads!
         let downloadURL = root.appendingPathComponent("stress-download.bin")
         try await withServer(
             downloadLookup: { token in token == "stress" ? (downloadURL, "stress.bin") : nil },
             pacer: pacer
-        ) { _, stressPort in
+        ) { stressServer, stressPort in
             let stressOrigin = "http://127.0.0.1:\(stressPort)"
 
             let chunkSize = 1024 * 1024 // 1 MB per stream (6 MB total across 6 concurrent streams)
@@ -270,6 +277,7 @@ extension HostHTTPServerTests {
 
             let config = URLSessionConfiguration.ephemeral
             config.httpMaximumConnectionsPerHost = 12
+            config.httpAdditionalHeaders = [LocalKeyStore.headerName: stressServer.localKey]
             let session = URLSession(configuration: config)
             defer { session.invalidateAndCancel() }
 
@@ -277,9 +285,10 @@ extension HostHTTPServerTests {
             let toggleTask = Task {
                 pacer.sessionStarted()
                 pacer.noteCongestion()
-                try? await Task.sleep(for: .milliseconds(550))
+                try? await Task.sleep(for: .milliseconds(60))
+                clockOffset.withLock { $0 += HTTPTransferPacer.decreaseCooldownNs }
                 pacer.noteCongestion() // halves to 1 MB/s
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .milliseconds(60))
                 pacer.sessionEnded()   // releases to unlimited
             }
 
@@ -302,6 +311,7 @@ extension HostHTTPServerTests {
                             return chunkSize
                         } else {
                             let (file, resp) = try await session.download(from: URL(string: "\(stressOrigin)/api/files/download?token=stress")!)
+                            defer { try? FileManager.default.removeItem(at: file) }
                             XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
                             let downloaded = try Data(contentsOf: file)
                             XCTAssertEqual(downloaded.count, chunkSize)
@@ -349,7 +359,7 @@ extension HostHTTPServerTests {
         ) { stopServer, stopPort in
             let client = try TCPClient(port: stopPort)
             defer { client.close() }
-            try client.write("GET /api/files/download?token=stoptest HTTP/1.1\r\nHost: 127.0.0.1:\(stopPort)\r\n\r\n")
+            try client.write("GET /api/files/download?token=stoptest HTTP/1.1\r\nHost: 127.0.0.1:\(stopPort)\r\n\(LocalKeyStore.headerName): \(stopServer.localKey)\r\n\r\n")
             XCTAssertTrue(client.readable(milliseconds: 1000))
             XCTAssertEqual(try client.response(head: true).status, 200)
             // Give the server task a moment to enter pacer.pace(bytes:).

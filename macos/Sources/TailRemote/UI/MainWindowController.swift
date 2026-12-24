@@ -100,9 +100,7 @@ final class MainWindowController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         if !uiTestMode { startPolling() }
         if shouldRefresh && !uiTestMode {
-            Task { [weak self] in
-                await self?.model.refreshPeers()
-            }
+            model.refreshPeers()
         }
     }
 
@@ -124,9 +122,7 @@ final class MainWindowController: NSObject {
             return
         }
         model.refreshViewingPeers()
-        Task { [weak self] in
-            await self?.model.refreshPeers()
-        }
+        model.refreshPeers()
     }
 
     @objc private func windowWillStartLiveResize(_ notification: Notification) {
@@ -166,7 +162,7 @@ final class MainWindowController: NSObject {
         peerTimer?.invalidate()
         peerTimer = nil
         let closingWindow = notification.object as? NSWindow ?? window
-        // Hide Dock icon again once closed so TailRemote stays quietly in the menu bar.
+        // Hide Dock icon again once closed.
         DispatchQueue.main.async {
             let hasVisibleMainWindow = NSApp.windows.contains {
                 $0 !== closingWindow && $0.isVisible && $0.canBecomeMain && !($0 is NSPanel)
@@ -180,11 +176,11 @@ final class MainWindowController: NSObject {
     private func startPolling() {
         pollTimer?.invalidate()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.model.refreshLocal() }
+            MainActor.assumeIsolated { self?.model.refreshLocal() }
         }
         peerTimer?.invalidate()
         peerTimer = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.model.refreshPeers(background: true) }
+            MainActor.assumeIsolated { self?.model.refreshPeers(background: true) }
         }
     }
 }

@@ -45,7 +45,8 @@ enum class CaptureResult { Timeout, Frame, Recreate, DesktopSwitch, Error };
 class Desktop {
 public:
     static std::unique_ptr<Desktop> create(const Display& display, std::string* err = nullptr,
-                                           int targetWidth = 0, int targetHeight = 0);
+                                           int targetWidth = 0, int targetHeight = 0,
+                                           bool hdrOutput = false);
     ~Desktop();
     // Acquires and converts on the same D3D11 device.
     CaptureResult captureFrame(unsigned timeout, bool showCursor = false, std::string* err = nullptr);
@@ -56,12 +57,16 @@ public:
     ID3D11Texture2D* texture() const { return surface_.Get(); }
     const uint8_t* nv12Data() const { return softwareGdiFallback_ ? nv12Buffer_.data() : nullptr; }
     bool isSoftwareCapture() const { return softwareGdiFallback_; }
+    uint32_t probedBridgePid() const { return probedBridgePid_; }
+    void setSoftwareBridgeRecoveryPolicy(uint64_t probeDelayMs, uint32_t suppressedPid,
+                                         uint64_t suppressedUntilMs = 0);
     int width() const { return width_; }
     int height() const { return height_; }
     bool cursorEmbedded() const { return cursorEmbedded_; }
     const char* cursorShape() const { return cursorShape_; }
     const char* captureMode() const;
     const char* colorConvertMode() const { return colorConvertMode_; }
+    bool isHdrOutput() const { return hdrOutput_; }
 
 private:
     Desktop() = default;
@@ -71,7 +76,7 @@ private:
     static bool queryLiveOutputHdr(LUID adapterLuid, const std::wstring& deviceName,
                                    IDXGIOutput1* fallbackOutput, bool currentHdr);
     static bool isSecureDesktopActive();
-    bool init(const Display& display, std::string* err, int targetWidth, int targetHeight);
+    bool init(const Display& display, std::string* err, int targetWidth, int targetHeight, bool hdrOutput);
     bool openBridge(bool showCursor);
     ULONGLONG firstWgcFrameBy_{};
     ULONGLONG nextBridgeRetryAt_{};
@@ -84,14 +89,14 @@ private:
     bool tryEnableSecureGdiFallback(bool allowed, const DesktopSyncState& sync,
                                     HRESULT fallbackHr, const char* fallbackOp, std::string* err);
     CaptureResult captureSecureGdi(unsigned timeout, bool showCursor, std::string* err);
-    bool initSoftwareGdiFallback(std::string* err);
+    bool initSoftwareGdiFallback(std::string* err, bool recoverable);
     bool ensureSoftwareGdiSurface(UINT width, UINT height);
     void releaseSoftwareGdi();
     CaptureResult captureSoftwareGdi(unsigned timeout, bool showCursor, std::string* err);
     bool initNv12Shader();
     bool initVideoProcessorFallback(UINT srcWidth, UINT srcHeight, std::string* err);
     ID3D11ShaderResourceView* resolveSourceSrv(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc,
-                                               ComPtr<ID3D11ShaderResourceView>& directSrv, std::string* err);
+                                               std::string* err);
     bool convert(ID3D11Texture2D* texture, std::string* err);
     bool convertWithShader(ID3D11Texture2D* texture, std::string* err);
     ID3D11Texture2D* tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc);
@@ -104,6 +109,11 @@ private:
     bool usingFallbackAdapter_ = false;
     bool gdiSecureFallback_ = false;
     bool softwareGdiFallback_ = false;
+    bool softwareGdiRecoverable_ = false;
+    uint32_t probedBridgePid_ = 0;
+    uint32_t suppressedBridgePid_ = 0;
+    uint64_t suppressedBridgeUntilMs_ = 0;
+    uint64_t softwareBridgeProbeDelayMs_ = 2000;
     HDC memDc_{};
     HBITMAP dibSection_{};
     HGDIOBJ oldBitmap_{};
@@ -115,6 +125,7 @@ private:
     ULONGLONG fallbackDupDeadline_{};
     ULONGLONG nextGdiCaptureAt_{};
     bool hdr_ = false;
+    bool hdrOutput_ = false;
     float sdrWhiteScale_ = 1.0f;
     ULONGLONG nextHdrCheckAt_{};
     std::unique_ptr<WgcBridgeClient> wgcBridge_;
@@ -140,6 +151,9 @@ private:
     ComPtr<ID3D11RasterizerState> rasterizer_;
     ComPtr<ID3D11Texture2D> srvScratch_;
     ComPtr<ID3D11ShaderResourceView> srvScratchView_;
+    ComPtr<ID3D11Texture2D> cachedSrcTex_;
+    DXGI_FORMAT cachedSrcFormat_ = DXGI_FORMAT_UNKNOWN;
+    ComPtr<ID3D11ShaderResourceView> cachedSrcSrv_;
     ComPtr<ID3D11VideoDevice> video_;
     ComPtr<ID3D11VideoContext> processorContext_;
     ComPtr<ID3D11VideoProcessorEnumerator> formats_;
@@ -149,6 +163,7 @@ private:
     ComPtr<ID3D11Texture2D> composited_;
     ComPtr<IDXGISurface1> compositedSurface_;
     ComPtr<ID3D11RenderTargetView> compositedRtv_;
+    ComPtr<ID3D11ShaderResourceView> compositedSrv_;
     int width_, height_;
 };
 }

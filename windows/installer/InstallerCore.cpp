@@ -1,6 +1,8 @@
 #include "InstallerInternal.h"
 #include "Firewall.h"
 #include "I18n.h"
+#include "ProtectedFs.h"
+#include "SetupError.h"
 #include "SmallContainers.h"
 #include "WinFs.h"
 #include <windows.h>
@@ -22,13 +24,7 @@ std::wstring gPayloadDir;
 DWORD gSetupUiPid = 0;
 
 bool isElevated() {
-    HANDLE tok = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
-    TOKEN_ELEVATION elev{};
-    DWORD sz = sizeof(elev);
-    bool ok = GetTokenInformation(tok, TokenElevation, &elev, sizeof(elev), &sz) && elev.TokenIsElevated != 0;
-    CloseHandle(tok);
-    return ok;
+    return tv::fs::isCurrentProcessElevated();
 }
 
 bool isServiceInstalled() {
@@ -93,12 +89,12 @@ static bool isRegisteredInstallDir(const std::wstring &candidate) {
 
 bool isSafeInstallDir(const std::wstring &dir, std::wstring &errOut) {
     if (dir.empty() || !fs::isAbsolute(dir)) {
-        errOut = L"Please choose a valid absolute install folder.";
+        errOut = L"Please choose a valid install folder.";
         return false;
     }
     auto norm = fs::normalize(dir);
     if (fs::isRootPath(norm)) {
-        errOut = L"Cannot install directly into a drive root.";
+        errOut = L"Choose a folder inside the drive.";
         return false;
     }
     if (!fs::exists(norm)) return true;
@@ -112,17 +108,26 @@ bool isSafeInstallDir(const std::wstring &dir, std::wstring &errOut) {
     return false;
 }
 
-static bool runHidden(const std::wstring &exe, const std::wstring &cmdLine, DWORD timeoutMs = 45000, DWORD *exitOut = nullptr) {
+static bool runHidden(const std::wstring &exe, const std::wstring &cmdLine, DWORD timeoutMs = 45000,
+                      DWORD *exitOut = nullptr, DWORD *launchErrOut = nullptr, bool *timedOutOut = nullptr) {
+    if (launchErrOut) *launchErrOut = 0;
+    if (timedOutOut) *timedOutOut = false;
     std::wstring cmd = cmdLine;
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.empty() ? nullptr : exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        if (launchErrOut) *launchErrOut = GetLastError();
         return false;
+    }
     DWORD wait = WaitForSingleObject(pi.hProcess, timeoutMs);
     DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
+    if (wait == WAIT_OBJECT_0) {
+        GetExitCodeProcess(pi.hProcess, &code);
+    } else if (wait == WAIT_TIMEOUT && timedOutOut) {
+        *timedOutOut = true;
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     if (exitOut) *exitOut = code;
@@ -264,23 +269,10 @@ static void stopRunningInstances() {
     Sleep(250);
 }
 
-static void enableProcessPrivilege(const wchar_t *privName) {
-    HANDLE tok = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) return;
-    LUID luid{};
-    if (LookupPrivilegeValueW(nullptr, privName, &luid)) {
-        TOKEN_PRIVILEGES tp{};
-        tp.PrivilegeCount = 1;
-        tp.Privileges[0].Luid = luid;
-        tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-        AdjustTokenPrivileges(tok, FALSE, &tp, sizeof(tp), nullptr, nullptr);
-    }
-    CloseHandle(tok);
-}
-
-bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut) {
-    enableProcessPrivilege(SE_TAKE_OWNERSHIP_NAME);
-    enableProcessPrivilege(SE_RESTORE_NAME);
+bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut, DWORD *winErrOut) {
+    if (winErrOut) *winErrOut = 0;
+    fs::enableProcessPrivilege(SE_TAKE_OWNERSHIP_NAME);
+    fs::enableProcessPrivilege(SE_RESTORE_NAME);
 
     // Owner: BUILTIN\Administrators; Protected DACL (no inheritance, replaces all existing ACEs):
     //   SYSTEM: Full Control (OI)(CI)
@@ -289,8 +281,9 @@ bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut) {
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)", SDDL_REVISION_1, &sd, nullptr)) {
-        errOut = L"Could not build security descriptor for install directory (err " +
-                 std::to_wstring(GetLastError()) + L").";
+        DWORD err = GetLastError();
+        if (winErrOut) *winErrOut = err;
+        errOut = L"Could not set up the install folder.";
         return false;
     }
 
@@ -311,7 +304,8 @@ bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut) {
     }
     LocalFree(sd);
     if (!ok) {
-        errOut = L"Could not secure install directory permissions (err " + std::to_wstring(secErr) + L").";
+        if (winErrOut) *winErrOut = secErr;
+        errOut = L"Could not set up the install folder.";
         return false;
     }
     return true;
@@ -354,17 +348,28 @@ static bool hasReparsePoint(const std::wstring &p) {
     return fs::isReparsePoint(p);
 }
 
-bool performInstall(const std::wstring &targetDirStr, bool installService, bool desktopShortcut, std::wstring &errOut) {
+bool performInstall(const std::wstring &targetDirStr, bool installService, bool desktopShortcut,
+                    std::wstring &errOut, uint32_t *codeOut) {
+    if (codeOut) *codeOut = 0;
+    auto failCode = [&](uint32_t code) {
+        if (codeOut) *codeOut = code;
+        return false;
+    };
+    auto failStage = [&](tv::SetupStage stage, uint32_t winErr = 0) {
+        return failCode(tv::packSetupError(stage, winErr));
+    };
+
     std::wstring targetDir = fs::stripTrailingSeparators(fs::normalize(targetDirStr));
     if (!isSafeInstallDir(targetDir, errOut)) {
-        return false;
+        return failStage(tv::SetupStage::InvalidInstallDir);
     }
 
     std::wstring ownedStageDir;
     std::wstring sourceRoot;
     if (!gSetupExe.empty()) {
-        if (!extractProtectedPayloadFromSetupExe(gSetupExe, ownedStageDir, errOut)) {
-            return false;
+        DWORD extractErr = 0;
+        if (!extractProtectedPayloadFromSetupExe(gSetupExe, ownedStageDir, errOut, &extractErr)) {
+            return failStage(tv::SetupStage::ExtractPayload, extractErr);
         }
         sourceRoot = ownedStageDir;
     } else {
@@ -378,29 +383,31 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
 
     if (hasReparsePoint(sourceRoot)) {
         cleanupOwned();
-        errOut = L"Refusing to install from a symlinked staging directory.";
-        return false;
+        errOut = L"Could not unpack the installer files.";
+        return failStage(tv::SetupStage::ExtractPayload);
     }
     if (fs::exists(fs::join(fs::join(sourceRoot, L"TailRemote"), L"TailRemote.exe")))
         sourceRoot = fs::join(sourceRoot, L"TailRemote");
     if (hasReparsePoint(sourceRoot) || !fs::exists(fs::join(sourceRoot, L"TailRemote.exe"))) {
         cleanupOwned();
-        errOut = L"Installer payload directory does not contain TailRemote.exe.";
-        return false;
+        errOut = L"The installer files are incomplete.";
+        return failStage(tv::SetupStage::ExtractPayload, ERROR_FILE_NOT_FOUND);
     }
 
     stopRunningInstances();
 
     if (!fs::createDirectories(targetDir) || hasReparsePoint(targetDir)) {
+        DWORD dirErr = GetLastError();
         cleanupOwned();
-        errOut = L"Could not create install directory.";
-        return false;
+        errOut = L"Could not prepare the install folder.";
+        return failStage(tv::SetupStage::PrepareInstallDir, dirErr);
     }
 
     // Apply protected DACL and Administrators ownership to the install directory.
-    if (!hardenInstallDirAcl(targetDir, errOut)) {
+    DWORD aclErr = 0;
+    if (!hardenInstallDirAcl(targetDir, errOut, &aclErr)) {
         cleanupOwned();
-        return false;
+        return failStage(tv::SetupStage::HardenPermissions, aclErr);
     }
 
     // Read previous install manifest (if upgrading) so retired files can be cleaned up after copy
@@ -412,9 +419,11 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
 
     std::vector<std::wstring> installedRelPaths;
     bool copyOk = true;
+    DWORD copyFailErr = 0;
+    DWORD enumFailErr = 0;
     const bool enumOk = fs::forEachRecursive(sourceRoot, [&](const fs::DirEntry &entry) {
         if (entry.isReparsePoint()) {
-            errOut = L"Refusing to copy symlink/reparse point from payload.";
+            errOut = L"Could not unpack the installer files.";
             copyOk = false;
             return false;
         }
@@ -425,22 +434,26 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
         }
         fs::createDirectories(fs::parentPath(dst));
         bool copied = false;
+        DWORD lastCopyErr = 0;
         for (int attempt = 0; attempt < 12; ++attempt) {
             if (CopyFileW(entry.path.c_str(), dst.c_str(), FALSE)) { copied = true; break; }
+            lastCopyErr = GetLastError();
             Sleep(250);
         }
         if (!copied) {
-            errOut = L"Could not copy " + entry.relPath + L" (file in use).";
+            copyFailErr = lastCopyErr;
+            errOut = L"Could not copy all files. Close TailRemote and try again.";
             copyOk = false;
             return false;
         }
         installedRelPaths.push_back(entry.relPath);
         return true;
-    });
+    }, &enumFailErr);
     if (!copyOk || !enumOk) {
-        if (errOut.empty()) errOut = L"Could not enumerate payload directory.";
+        DWORD enumErr = copyFailErr ? copyFailErr : enumFailErr;
+        if (errOut.empty()) errOut = L"Could not read the installer files.";
         cleanupOwned();
-        return false;
+        return failStage(tv::SetupStage::CopyFiles, enumErr);
     }
     cleanupOwned();
 
@@ -528,24 +541,45 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
     setRegDw(HKEY_LOCAL_MACHINE, kUninstKey, L"NoRepair", 1);
 
     if (installService) {
-        DWORD svcCode = 1;
-        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --install-service", 20000, &svcCode) ||
-            svcCode != 0) {
-            errOut = L"Could not install or start the Remote Unlock service (code " + std::to_wstring(svcCode) + L").";
-            return false;
+        DWORD svcCode = 1, launchErr = 0;
+        bool timedOut = false;
+        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --install-service", 20000, &svcCode, &launchErr, &timedOut)) {
+            uint32_t packed = timedOut
+                ? tv::packSetupError(tv::SetupStage::ServiceStart, ERROR_TIMEOUT)
+                : tv::packSetupError(tv::SetupStage::ServiceLaunch, launchErr);
+            errOut = tv::formatSetupError(packed);
+            return failCode(packed);
+        }
+        if (svcCode != 0) {
+            uint32_t packed = tv::isPackedSetupError(svcCode)
+                ? svcCode
+                : tv::packSetupError(tv::SetupStage::ServiceLaunch, svcCode);
+            errOut = tv::formatSetupError(packed);
+            return failCode(packed);
         }
     } else if (isServiceInstalled()) {
-        DWORD svcCode = 1;
-        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000, &svcCode) ||
-            svcCode != 0) {
-            errOut = L"Could not remove the existing Remote Unlock service (code " + std::to_wstring(svcCode) + L").";
-            return false;
+        DWORD svcCode = 1, launchErr = 0;
+        bool timedOut = false;
+        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000, &svcCode, &launchErr, &timedOut)) {
+            uint32_t packed = timedOut
+                ? tv::packSetupError(tv::SetupStage::ServiceRemove, ERROR_TIMEOUT)
+                : tv::packSetupError(tv::SetupStage::ServiceRemove, launchErr);
+            errOut = tv::formatSetupError(packed);
+            return failCode(packed);
+        }
+        if (svcCode != 0) {
+            uint32_t packed = tv::isPackedSetupError(svcCode)
+                ? svcCode
+                : tv::packSetupError(tv::SetupStage::ServiceRemove, svcCode);
+            errOut = tv::formatSetupError(packed);
+            return failCode(packed);
         }
     }
     return true;
 }
 
-bool performUninstall(std::wstring &errOut) {
+bool performUninstall(std::wstring &errOut, uint32_t *codeOut) {
+    if (codeOut) *codeOut = 0;
     std::wstring targetDir = fs::stripTrailingSeparators(fs::normalize(defaultInstallDir()));
     auto hostExe = fs::join(targetDir, L"TailRemote.exe");
     if (fs::exists(hostExe)) {
@@ -607,15 +641,6 @@ bool performUninstall(std::wstring &errOut) {
 
         // Elevated deferred cleanup: wait for the setup UI (or self) to exit, then delete
         // TailRemote.exe / legacy Uninstall.exe and remove targetDir only if empty.
-        auto psSingleQuote = [](const std::wstring &s) {
-            std::wstring out = L"'";
-            for (wchar_t c : s) {
-                if (c == L'\'') out += L"''";
-                else out.push_back(c);
-            }
-            out.push_back(L'\'');
-            return out;
-        };
         auto legacyUninstall = fs::join(targetDir, L"Uninstall.exe");
         MoveFileExW(hostExe.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
         MoveFileExW(legacyUninstall.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
@@ -624,18 +649,15 @@ bool performUninstall(std::wstring &errOut) {
         wchar_t sysDir[MAX_PATH]{};
         GetSystemDirectoryW(sysDir, ARRAYSIZE(sysDir));
         auto psExe = fs::join(fs::join(fs::join(sysDir, L"WindowsPowerShell"), L"v1.0"), L"powershell.exe");
-        std::wstring script =
-            L"Wait-Process -Id " + std::to_wstring(waitPid) + L" -ErrorAction SilentlyContinue; "
-            L"Start-Sleep -Milliseconds 300; "
-            L"Remove-Item -LiteralPath " + psSingleQuote(hostExe) + L"," + psSingleQuote(legacyUninstall) +
-            L" -Force -ErrorAction SilentlyContinue; "
-            L"try { [System.IO.Directory]::Delete(" + psSingleQuote(targetDir) + L", $false) } catch {}";
-        std::wstring cleanup = L"\"" + psExe + L"\" -NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + script + L"\"";
+        wchar_t *parentEnv = GetEnvironmentStringsW();
+        auto cleanup = buildDeferredUninstallCleanup(psExe, waitPid, hostExe, legacyUninstall, targetDir, parentEnv);
+        if (parentEnv) FreeEnvironmentStringsW(parentEnv);
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (CreateProcessW(psExe.c_str(), cleanup.data(), nullptr, nullptr, FALSE,
-                           DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        if (CreateProcessW(psExe.c_str(), cleanup.commandLine.data(), nullptr, nullptr, FALSE,
+                           DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                           cleanup.environmentBlock.data(), nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }

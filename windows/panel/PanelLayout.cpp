@@ -445,11 +445,12 @@ void render(bool forceLayout) {
     }
 
     auto share = model.directEnabled ? currentDirectShareUrl() : L"";
-    if (directQrText != share) {
-        directQrText = share;
+    auto qrUrl = model.directEnabled ? currentDirectQrUrl() : L"";
+    if (directQrText != qrUrl) {
+        directQrText = qrUrl;
         directQr.reset();
-        if (!share.empty())
-            directQr = QrCode::encodeText(utf8(share).c_str());
+        if (!qrUrl.empty())
+            directQr = QrCode::encodeText(utf8(qrUrl).c_str());
         invalidateControl(DirQrBtn);
     }
 
@@ -457,7 +458,7 @@ void render(bool forceLayout) {
     showIfChanged(DirectSubtitle, showDirect);
     showIfChanged(DirToggle, showDirect);
     showIfChanged(DirCopyAiBtn, showDirect && hasDirectErr);
-    showIfChanged(DirPortPill, showExpanded);
+    showIfChanged(DirPortPill, showDirect);
     showIfChanged(DirAddrCombo, showExpanded && !model.directAddresses.empty());
     showIfChanged(NoInterface, showExpanded && model.directAddresses.empty());
     showIfChanged(DirCopyBtn, showExpanded);
@@ -599,6 +600,7 @@ void apply(Snapshot next) {
             next.updateState = model.updateState;
             next.updateProgress = model.updateProgress;
             next.updateAvailable = model.updateAvailable;
+            next.updateNotes = model.updateNotes;
             next.updateCurrent = model.updateCurrent;
         }
         if (!next.updateAvailable.empty()) {
@@ -607,6 +609,7 @@ void apply(Snapshot next) {
     } else if (dialogs.activeUpdateInfo && next.updateState == "idle" && !dialogs.updateApplyBusy) {
         next.updateState = "available";
         next.updateAvailable = dialogs.activeUpdateInfo->version;
+        next.updateNotes = dialogs.activeUpdateInfo->notes;
         next.updateCurrent = dialogs.activeUpdateCurrentVer;
     }
     hasFetched = true;

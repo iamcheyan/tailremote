@@ -22,8 +22,16 @@ const char* querySystemCursorShape() {
         {LoadCursorW(nullptr, IDC_NO),          "not-allowed"},
         {LoadCursorW(nullptr, IDC_ARROW),       "default"},
     };
+    static const bool kInteractiveSession = []() {
+        DWORD sid = 0;
+        return ProcessIdToSessionId(GetCurrentProcessId(), &sid) != FALSE && sid != 0;
+    }();
     CURSORINFO ci{sizeof(ci)};
-    if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) || !ci.hCursor)
+    if (!GetCursorInfo(&ci))
+        return "default";
+    if (isSystemCursorHidden(true, ci.flags, kInteractiveSession, GetSystemMetrics(SM_MOUSEPRESENT) != 0))
+        return "none";
+    if (!ci.hCursor)
         return "default";
     for (const auto& e : kCursors) {
         if (ci.hCursor == e.handle) return e.css;
@@ -77,6 +85,9 @@ void Desktop::resetCachedCaptureState() {
     duplication_.Reset();
     received_ = false;
     lastFrame_.Reset();
+    cachedSrcSrv_.Reset();
+    cachedSrcTex_.Reset();
+    cachedSrcFormat_ = DXGI_FORMAT_UNKNOWN;
     cursorEmbedded_ = false;
     lastShowCursor_ = false;
 }
@@ -86,6 +97,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     if (softwareGdiFallback_) {
         return captureSoftwareGdi(timeout, showCursor, err);
     }
+    bool secureActive = isSecureDesktopActive();
     if (monitorCapture_) {
         const ULONGLONG now = GetTickCount64();
         if (now >= nextHdrCheckAt_) {
@@ -98,7 +110,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
                 sdrWhiteScale_ = querySdrWhiteScale(displayName_);
             }
         }
-        if (!isSecureDesktopActive()) {
+        if (!secureActive) {
             secureDupDeadline_ = 0;
             if ((usingFallbackAdapter_ || gdiSecureFallback_) && checkThreadInputDesktop().mismatch) {
                 return CaptureResult::DesktopSwitch;
@@ -133,7 +145,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     };
     if (wgcBridge_) {
         cursorEmbedded_ = false;
-        if (!isSecureDesktopActive()) {
+        if (!secureActive) {
             bool convErr = false;
             auto result = wgcBridge_->read(timeout, showCursor, [this, &convErr, err](auto* texture) {
                 if (!convert(texture, err)) { convErr = true; return false; }
@@ -162,18 +174,19 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
             fallbackDupDeadline_ = 0;
             return sizeMismatch ? CaptureResult::Recreate : CaptureResult::Frame;
         }
+        secureActive = isSecureDesktopActive();
         if (readErr) {
             if (!monitorCapture_) return CaptureResult::Error;
             if (device_->GetDeviceRemovedReason() != S_OK) return CaptureResult::Recreate;
-        } else if (!monitorCapture_ || (!isSecureDesktopActive() &&
+        } else if (!monitorCapture_ || (!secureActive &&
             (!firstWgcFrameBy_ || GetTickCount64() < firstWgcFrameBy_))) {
             return CaptureResult::Timeout;
         }
         graphics_.reset();
         firstWgcFrameBy_ = 0;
-        if (!isSecureDesktopActive() && openBridge(showCursor)) return CaptureResult::Timeout;
+        if (!secureActive && openBridge(showCursor)) return CaptureResult::Timeout;
     }
-    if (monitorCapture_ && !bridgeUnsupported_ && !isSecureDesktopActive()) {
+    if (monitorCapture_ && !bridgeUnsupported_ && !secureActive) {
         const ULONGLONG now = GetTickCount64();
         if (now >= nextBridgeRetryAt_) {
             nextBridgeRetryAt_ = now + 2000;
@@ -229,7 +242,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
                 fallbackDupDeadline_ = startDeadlineOnce(fallbackDupDeadline_, now, kDesktopFallbackGraceMs);
                 const bool graceExpired = now >= fallbackDupDeadline_;
                 if (shouldFallbackBeforeWgcRetry(monitorCapture_, false, kind, graceExpired)) {
-                    if (initSoftwareGdiFallback(err)) {
+                    if (initSoftwareGdiFallback(err, true)) {
                         return captureSoftwareGdi(timeout, showCursor, err);
                     }
                     return CaptureResult::Error;
@@ -240,7 +253,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
                     return CaptureResult::Timeout;
                 }
                 if (shouldFallbackToSoftwareGdiOnDupError(monitorCapture_, false, kind, graceExpired)) {
-                    if (initSoftwareGdiFallback(err)) {
+                    if (initSoftwareGdiFallback(err, true)) {
                         return captureSoftwareGdi(timeout, showCursor, err);
                     }
                     return CaptureResult::Error;
@@ -309,7 +322,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
             fallbackDupDeadline_ = startDeadlineOnce(fallbackDupDeadline_, now, kDesktopFallbackGraceMs);
             if (shouldFallbackToSoftwareGdiOnFirstFrameTimeout(monitorCapture_, false, received_, now >= fallbackDupDeadline_)) {
-                if (initSoftwareGdiFallback(err)) {
+                if (initSoftwareGdiFallback(err, true)) {
                     return captureSoftwareGdi(timeout, showCursor, err);
                 }
                 return CaptureResult::Error;
