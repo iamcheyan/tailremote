@@ -1,8 +1,6 @@
 #include "tr_panel_state.h"
 #include "tr_capture.h"
 #include "tr_json.h"
-#include "tr_proc.h"
-#include "tr_settings.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -40,15 +38,6 @@ static void update_qr_cache(tr_panel_state_t *st) {
     }
 }
 
-static bool is_short_direct_token(const char *tok) {
-    static const char alphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    if (!tok || strlen(tok) != 6) return false;
-    for (int i = 0; i < 6; ++i) {
-        if (!strchr(alphabet, tok[i])) return false;
-    }
-    return true;
-}
-
 void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st) {
     if (st->direct_port == 0) st->direct_port = 7444;
 
@@ -61,81 +50,19 @@ void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st) {
     if (st->direct_addr_index >= st->direct_addr_count) {
         st->direct_addr_index = 0;
     }
-    const char *addr = st->direct_addrs[st->direct_addr_index];
-    char qr_target[300];
-    if (is_short_direct_token(st->direct_token)) {
-        snprintf(st->direct_url, sizeof(st->direct_url), "http://%s:%u/t/%s",
-                 addr, (unsigned)st->direct_port, st->direct_token);
-        snprintf(qr_target, sizeof(qr_target), "HTTP://%s:%u/T/%s",
-                 addr, (unsigned)st->direct_port, st->direct_token);
-    } else {
-        snprintf(st->direct_url, sizeof(st->direct_url), "http://%s:%u/?token=%s",
-                 addr, (unsigned)st->direct_port, st->direct_token);
-        snprintf(qr_target, sizeof(qr_target), "%s", st->direct_url);
-    }
+    snprintf(st->direct_url, sizeof(st->direct_url), "http://%s:%u/?token=%s",
+             st->direct_addrs[st->direct_addr_index], (unsigned)st->direct_port, st->direct_token);
 
-    if (st->direct_qr_valid && strcmp(st->direct_qr_url, qr_target) == 0) {
+    if (st->direct_qr_valid && strcmp(st->direct_qr_url, st->direct_url) == 0) {
         return;
     }
-    size_t len = strlen(qr_target);
-    st->direct_qr_valid = miniqr_encode((const uint8_t *)qr_target, len, st->direct_qr_buf);
+    size_t len = strlen(st->direct_url);
+    st->direct_qr_valid = miniqr_encode((const uint8_t *)st->direct_url, len, st->direct_qr_buf);
     if (st->direct_qr_valid) {
-        snprintf(st->direct_qr_url, sizeof(st->direct_qr_url), "%s", qr_target);
+        snprintf(st->direct_qr_url, sizeof(st->direct_qr_url), "%s", st->direct_url);
     } else {
         st->direct_qr_url[0] = '\0';
     }
-}
-
-static const char *const k_systemd_service_name = "tailremote-host.service";
-
-typedef enum {
-    AUTOSTART_SD_UNAVAILABLE = 0,
-    AUTOSTART_SD_DISABLED = 1,
-    AUTOSTART_SD_ENABLED = 2,
-} autostart_sd_state_t;
-
-static autostart_sd_state_t autostart_sd_query(void) {
-    if (!tr_proc_find_in_path("systemctl")) return AUTOSTART_SD_UNAVAILABLE;
-    const char *argv[] = { "systemctl", "--user", "is-enabled", k_systemd_service_name, NULL };
-    char *out = NULL;
-    size_t out_len = 0;
-    int rc = -1;
-    if (tr_proc_capture(argv, 1500, 512, false, &out, &out_len, &rc) != 0 || !out) {
-        free(out);
-        return AUTOSTART_SD_UNAVAILABLE;
-    }
-    while (out_len > 0 &&
-           (out[out_len - 1] == '\n' || out[out_len - 1] == '\r' ||
-            out[out_len - 1] == ' ' || out[out_len - 1] == '\t')) {
-        out[--out_len] = '\0';
-    }
-    autostart_sd_state_t st = AUTOSTART_SD_UNAVAILABLE;
-    if (rc == 0 && (strcmp(out, "enabled") == 0 || strcmp(out, "enabled-runtime") == 0)) {
-        st = AUTOSTART_SD_ENABLED;
-    } else if (strcmp(out, "disabled") == 0 || strcmp(out, "static") == 0 ||
-               strcmp(out, "indirect") == 0 || strcmp(out, "masked") == 0 ||
-               strcmp(out, "masked-runtime") == 0) {
-        st = AUTOSTART_SD_DISABLED;
-    }
-    free(out);
-    return st;
-}
-
-static bool autostart_sd_run(const char *action, const char *unit) {
-    if (!action || !action[0] || !tr_proc_find_in_path("systemctl")) return false;
-    const char *argv[5];
-    int argc = 0;
-    argv[argc++] = "systemctl";
-    argv[argc++] = "--user";
-    argv[argc++] = action;
-    if (unit && unit[0]) argv[argc++] = unit;
-    argv[argc] = NULL;
-
-    char *out = NULL;
-    int rc = -1;
-    int cap_rc = tr_proc_capture(argv, 3000, 512, true, &out, NULL, &rc);
-    free(out);
-    return cap_rc == 0 && rc == 0;
 }
 
 static bool autostart_desktop_path(char *out, size_t cap) {
@@ -150,96 +77,34 @@ static bool autostart_desktop_path(char *out, size_t cap) {
     return n > 0 && (size_t)n < cap;
 }
 
-static bool autostart_desktop_enabled(void) {
+static bool autostart_is_enabled(void) {
     char path[PATH_MAX];
     if (!autostart_desktop_path(path, sizeof(path))) return false;
     struct stat sb;
-    if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) return false;
-
-    FILE *fp = fopen(path, "r");
-    if (!fp) return false;
-    char line[256];
-    bool enabled = true;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strncmp(line, "Hidden=true", 11) == 0 ||
-            strncmp(line, "X-GNOME-Autostart-enabled=false", 31) == 0) {
-            enabled = false;
-            break;
-        }
-    }
-    fclose(fp);
-    return enabled;
-}
-
-static void mkdir_parents(const char *dir) {
-    char tmp[PATH_MAX];
-    int n = snprintf(tmp, sizeof(tmp), "%s", dir);
-    if (n <= 0 || (size_t)n >= sizeof(tmp)) return;
-    for (char *p = tmp + 1; *p; ++p) {
-        if (*p == '/') {
-            *p = '\0';
-            (void)mkdir(tmp, 0755);
-            *p = '/';
-        }
-    }
-    (void)mkdir(tmp, 0755);
-}
-
-bool tr_panel_autostart_is_enabled(void) {
-    if (autostart_sd_query() == AUTOSTART_SD_ENABLED) return true;
-    return autostart_desktop_enabled();
+    return stat(path, &sb) == 0 && S_ISREG(sb.st_mode);
 }
 
 bool tr_panel_autostart_set_enabled(bool enable) {
     char path[PATH_MAX];
-    bool has_desktop_path = autostart_desktop_path(path, sizeof(path));
-
+    if (!autostart_desktop_path(path, sizeof(path))) return false;
     if (!enable) {
-        bool ok = true;
-        if (has_desktop_path && unlink(path) != 0 && errno != ENOENT) {
-            ok = false;
-        }
-        if (autostart_sd_query() == AUTOSTART_SD_ENABLED) {
-            if (!autostart_sd_run("disable", k_systemd_service_name)) {
-                ok = false;
-            }
-        }
-        return ok;
+        return unlink(path) == 0 || errno == ENOENT;
     }
-
-    autostart_sd_state_t sd = autostart_sd_query();
-    if (sd != AUTOSTART_SD_UNAVAILABLE) {
-        (void)autostart_sd_run("daemon-reload", NULL);
-        bool ok = autostart_sd_run("reenable", k_systemd_service_name);
-        if (!ok) {
-            ok = autostart_sd_run("enable", k_systemd_service_name);
-        }
-        if (ok && has_desktop_path) {
-            (void)unlink(path);
-        }
-        return ok;
-    }
-
-    if (!has_desktop_path) return false;
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) {
         *slash = '\0';
-        mkdir_parents(dir);
+        (void)mkdir(dir, 0755);
     }
-    const char *exec_bin = (access("/usr/bin/tailremote", X_OK) == 0)
-                               ? "/usr/bin/tailremote"
-                               : "tailremote";
     FILE *fp = fopen(path, "w");
     if (!fp) return false;
     fprintf(fp,
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=TailRemote\n"
-            "Exec=%s up\n"
-            "X-GNOME-Autostart-enabled=true\n",
-            exec_bin);
+            "Exec=tailremote up\n"
+            "X-GNOME-Autostart-enabled=true\n");
     fclose(fp);
     return true;
 }
@@ -299,13 +164,7 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
         return false;
     }
 
-    char local_key[TR_LOCAL_KEY_HEX_LEN + 1] = {0};
-    char local_hdr[128] = {0};
-    if (tr_settings_read_local_key(local_key, sizeof(local_key))) {
-        snprintf(local_hdr, sizeof(local_hdr), "%s: %s\r\n", TR_LOCAL_KEY_HEADER, local_key);
-    }
-
-    char req[1280];
+    char req[1024];
     int rlen = 0;
     if (json_body) {
         size_t blen = strlen(json_body);
@@ -313,18 +172,16 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
                         "%s %s HTTP/1.1\r\n"
                         "Host: 127.0.0.1:%u\r\n"
                         "Origin: http://127.0.0.1:%u\r\n"
-                        "%s"
                         "Content-Type: application/json\r\n"
                         "Content-Length: %zu\r\n"
                         "Connection: close\r\n\r\n%s",
-                        method, path, (unsigned)port, (unsigned)port, local_hdr, blen, json_body);
+                        method, path, (unsigned)port, (unsigned)port, blen, json_body);
     } else {
         rlen = snprintf(req, sizeof(req),
                         "%s %s HTTP/1.1\r\n"
                         "Host: 127.0.0.1:%u\r\n"
-                        "%s"
                         "Connection: close\r\n\r\n",
-                        method, path, (unsigned)port, local_hdr);
+                        method, path, (unsigned)port);
     }
     if (rlen <= 0 || (size_t)rlen >= sizeof(req) ||
         send(fd, req, (size_t)rlen, MSG_NOSIGNAL) != rlen) {
@@ -421,27 +278,6 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     const tr_jv_t *upd = tr_jv_get(root, "update");
     const char *ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
     if (ver && ver[0]) snprintf(st->version, sizeof(st->version), "%s", ver);
-    const char *ustate = tr_jv_str(tr_jv_get(upd, "state"), NULL);
-    const char *ulatest = tr_jv_str(tr_jv_get(upd, "latest"), NULL);
-    if (ustate && strcmp(ustate, "available") == 0 && ulatest && ulatest[0]) {
-        st->update_available = true;
-        snprintf(st->update_latest, sizeof(st->update_latest), "%s", ulatest);
-        const char *unotes = tr_jv_str(tr_jv_get(upd, "notes"), NULL);
-        snprintf(st->update_notes, sizeof(st->update_notes), "%s", unotes ? unotes : "");
-        const char *urel = tr_jv_str(tr_jv_get(upd, "releaseUrl"), NULL);
-        snprintf(st->update_release_url, sizeof(st->update_release_url), "%s", urel ? urel : "");
-        const char *upkg = tr_jv_str(tr_jv_get(upd, "pkgUrl"), NULL);
-        snprintf(st->update_pkg_url, sizeof(st->update_pkg_url), "%s", upkg ? upkg : "");
-        const char *usha = tr_jv_str(tr_jv_get(upd, "sha256"), NULL);
-        snprintf(st->update_sha256, sizeof(st->update_sha256), "%s", usha ? usha : "");
-    } else {
-        st->update_available = false;
-        st->update_latest[0] = '\0';
-        st->update_notes[0] = '\0';
-        st->update_release_url[0] = '\0';
-        st->update_pkg_url[0] = '\0';
-        st->update_sha256[0] = '\0';
-    }
 
     const tr_jv_t *disps = tr_jv_get(root, "displays");
     if (tr_jv_is_arr(disps)) {
@@ -517,24 +353,6 @@ static void populate_mock_peers(tr_panel_state_t *st) {
     st->peers[2].last_seen_epoch = (int64_t)time(NULL) - 7200;
 }
 
-void tr_panel_init_state_defaults(tr_panel_state_t *st) {
-    if (!st) return;
-    if (!st->version[0]) {
-        snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
-    }
-    if (st->direct_port == 0) {
-        st->direct_port = 7444;
-    }
-    if (!st->hostname[0]) {
-        char hbuf[128] = { 0 };
-        if (gethostname(hbuf, sizeof(hbuf) - 1) == 0 && hbuf[0]) {
-            snprintf(st->hostname, sizeof(st->hostname), "%s", hbuf);
-        } else {
-            snprintf(st->hostname, sizeof(st->hostname), "linux-host");
-        }
-    }
-}
-
 void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool fuzz_mode) {
     if (!st->version[0]) {
         snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
@@ -543,9 +361,7 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
         st->direct_port = 7444;
     }
 
-    if (!fuzz_mode) {
-        st->launch_at_login = tr_panel_autostart_is_enabled();
-    }
+    st->launch_at_login = autostart_is_enabled();
 
     st->host_running = false;
     uint16_t p1 = host_port ? host_port : 7442;
@@ -569,7 +385,7 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
 
     if (fuzz_mode) {
         if (st->peer_count == 0) populate_mock_peers(st);
-    } else if (!st->host_running || !st->hostname[0] || !st->url[0]) {
+    } else {
         /* Query live Tailscale status for fallback URL/hostname */
         tr_ts_status_t ts;
         if (tr_tailscale_query(&ts, TR_TS_DEFAULT_HTTPS_PORT) == 0) {
@@ -584,59 +400,17 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
         }
     }
 
-    tr_panel_init_state_defaults(st);
+    if (!st->hostname[0]) {
+        char hbuf[128] = { 0 };
+        if (gethostname(hbuf, sizeof(hbuf) - 1) == 0 && hbuf[0]) {
+            snprintf(st->hostname, sizeof(st->hostname), "%s", hbuf);
+        } else {
+            snprintf(st->hostname, sizeof(st->hostname), "linux-host");
+        }
+    }
+
     update_qr_cache(st);
     tr_panel_update_direct_url_and_qr(st);
-}
-
-void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *src) {
-    if (!dst || !src) return;
-
-    if (src->hostname[0]) snprintf(dst->hostname, sizeof(dst->hostname), "%s", src->hostname);
-    if (src->url[0]) snprintf(dst->url, sizeof(dst->url), "%s", src->url);
-    if (src->version[0]) snprintf(dst->version, sizeof(dst->version), "%s", src->version);
-    snprintf(dst->network_error, sizeof(dst->network_error), "%s", src->network_error);
-
-    dst->host_running = src->host_running;
-    dst->display_count = src->display_count;
-    dst->launch_at_login = src->launch_at_login;
-
-    if (src->host_running) {
-        dst->host_port = src->host_port;
-        dst->active_sessions = src->active_sessions;
-        dst->direct_enabled = src->direct_enabled;
-        dst->direct_port = src->direct_port;
-        snprintf(dst->direct_token, sizeof(dst->direct_token), "%s", src->direct_token);
-        snprintf(dst->direct_error, sizeof(dst->direct_error), "%s", src->direct_error);
-
-        dst->incoming_ip_count = src->incoming_ip_count;
-        memcpy(dst->incoming_ips, src->incoming_ips, sizeof(dst->incoming_ips));
-
-        dst->update_available = src->update_available;
-        if (!src->update_available) dst->update_sheet_open = false;
-        snprintf(dst->update_latest, sizeof(dst->update_latest), "%s", src->update_latest);
-        snprintf(dst->update_notes, sizeof(dst->update_notes), "%s", src->update_notes);
-        snprintf(dst->update_release_url, sizeof(dst->update_release_url), "%s", src->update_release_url);
-        snprintf(dst->update_pkg_url, sizeof(dst->update_pkg_url), "%s", src->update_pkg_url);
-        snprintf(dst->update_sha256, sizeof(dst->update_sha256), "%s", src->update_sha256);
-    }
-
-    dst->direct_addr_count = src->direct_addr_count;
-    memcpy(dst->direct_addrs, src->direct_addrs, sizeof(dst->direct_addrs));
-    if (dst->direct_addr_index >= dst->direct_addr_count) {
-        dst->direct_addr_index = 0;
-    }
-
-    if (dst->peer_count == 0 && src->peer_count > 0) {
-        size_t n = src->peer_count <= TR_TS_MAX_PEERS ? src->peer_count : TR_TS_MAX_PEERS;
-        memcpy(dst->peers, src->peers, n * sizeof(dst->peers[0]));
-        dst->peer_count = n;
-    }
-
-    tr_panel_init_state_defaults(dst);
-    tr_panel_sync_peer_incoming_flags(dst);
-    update_qr_cache(dst);
-    tr_panel_update_direct_url_and_qr(dst);
 }
 
 void tr_panel_populate_preview_state(tr_panel_state_t *st) {
@@ -648,16 +422,6 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     st->active_sessions = 0;
     st->display_count = 1;
     st->launch_at_login = true;
-
-    const char *preview_upd = getenv("TAILREMOTE_PREVIEW_UPDATE");
-    if (preview_upd && preview_upd[0]) {
-        st->update_available = true;
-        snprintf(st->update_latest, sizeof(st->update_latest), "%s", preview_upd);
-        snprintf(st->update_notes, sizeof(st->update_notes),
-                 "Native Wayland fractional scaling, PipeWire portal capture, and panel visual polish.");
-        snprintf(st->update_release_url, sizeof(st->update_release_url),
-                 "https://github.com/LewisOrton/tailremote/releases/tag/v%s", preview_upd);
-    }
 
     st->share_tab = TR_TAB_TAILSCALE;
     st->direct_enabled = false;
@@ -698,17 +462,4 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
 
     update_qr_cache(st);
     tr_panel_update_direct_url_and_qr(st);
-}
-
-void tr_panel_apply_preview_update_sheet(tr_panel_state_t *st, bool force_open) {
-    if (!st) return;
-    const char *env = getenv("TAILREMOTE_PREVIEW_UPDATE_SHEET");
-    if (!force_open && (!env || !env[0] || env[0] == '0')) return;
-    if (!st->update_available) {
-        st->update_available = true;
-        snprintf(st->update_latest, sizeof(st->update_latest), "2.4.0");
-        snprintf(st->update_notes, sizeof(st->update_notes),
-                 "Native Wayland fractional scaling, PipeWire portal capture, and panel visual polish.");
-    }
-    st->update_sheet_open = true;
 }

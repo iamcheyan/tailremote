@@ -118,7 +118,15 @@ char *tr_transfer_clipboard_get_text(tr_transfer_t *t) {
         free(data);
         return strdup("");
     }
-    return (char *)data;
+    char *out = (char *)malloc(len + 1);
+    if (!out) {
+        free(data);
+        return strdup("");
+    }
+    memcpy(out, data, len);
+    out[len] = '\0';
+    free(data);
+    return out;
 }
 
 int tr_transfer_clipboard_set_text(tr_transfer_t *t, const char *text, size_t len) {

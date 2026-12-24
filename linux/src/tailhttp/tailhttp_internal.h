@@ -8,7 +8,6 @@
 struct tailhttp_conn {
     int fd;
     char peer_ip[64];
-    uint16_t peer_port;
     uint8_t *rx_buf;
     size_t rx_len;
     size_t rx_pos;

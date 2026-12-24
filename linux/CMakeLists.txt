@@ -337,20 +337,20 @@ if(BUILD_TESTING)
   add_test(NAME test_sleep_inhibit COMMAND test_sleep_inhibit)
   set_tests_properties(test_sleep_inhibit PROPERTIES TIMEOUT 15)
 
-  add_executable(test_input_xkb
-    tests/test_input_xkb.c
-    src/input/tr_input_xkb.c
-    src/input/tr_input_hypr.c
-    src/util/tr_hypr.c
-    src/tr_proc.c
-    src/tr_json.c
+  add_executable(test_transfer_pacer tests/test_transfer_pacer.c)
+  add_test(NAME test_transfer_pacer COMMAND test_transfer_pacer)
+
+  add_executable(test_capture_fit tests/test_capture_fit.c)
+  target_compile_definitions(test_capture_fit PRIVATE _GNU_SOURCE)
+  target_compile_options(test_capture_fit PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_capture_fit COMMAND test_capture_fit)
+
+  add_executable(test_input_keymap tests/test_input_keymap.c)
+  target_include_directories(test_input_keymap PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
   )
-  target_include_directories(test_input_xkb PRIVATE include src)
-  target_compile_definitions(test_input_xkb PRIVATE _GNU_SOURCE)
-  target_compile_options(test_input_xkb PRIVATE -Wall -Wextra -Werror
-    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
-  target_link_libraries(test_input_xkb PRIVATE dl)
-  add_test(NAME test_input_xkb COMMAND test_input_xkb)
+  target_compile_options(test_input_keymap PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_input_keymap COMMAND test_input_keymap)
 
   add_executable(test_proc
     tests/test_proc.c
