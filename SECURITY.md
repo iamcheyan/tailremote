@@ -40,5 +40,5 @@ Security fixes are provided for the latest `main` branch and the latest X11 rele
 
 - Tailnet access control is delegated to Tailscale ACLs and node sharing. This fork does not add per-session approval prompts on top of Tailscale.
 - Direct Network uses a host-generated token and rate limiting; network attackers on an untrusted LAN can intercept plain HTTP signaling and must be excluded from the threat model.
-- Telemetry is not added by the X11 implementation. Upstream hosts may perform update checks as described by upstream TailRemote.
+- Telemetry is not added by the X11 implementation. This fork's Linux host does not include the inherited in-app updater and does not perform update checks; update by downloading a newer fork package.
 - Reports must include a concrete, reproducible issue against the current source or a published fork release. Unverified automated scanner output alone is not sufficient.

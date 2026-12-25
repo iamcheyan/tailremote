@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static uint16_t read_le16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -345,19 +346,21 @@ void tr_host_on_x11_clipboard_changed(const char *mime, const uint8_t *data, siz
                                       void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
     if (!host || !mime || !data || len == 0) return;
+
+    tr_session_t *targets[TR_MAX_SESSIONS];
+    int target_count = 0;
     pthread_mutex_lock(&host->mu);
-    bool has_viewer = !host->stopping;
-    for (int i = 0; has_viewer && i < TR_MAX_SESSIONS; ++i) {
-        tr_session_t *s = host->sessions[i];
-        if (s && s->rtc && atomic_load(&s->connected) && !atomic_load(&s->tearing_down) &&
-            !tr_x11_virtual_id(s->display_id)) {
-            has_viewer = true;
-            break;
+    if (!host->stopping) {
+        for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+            tr_session_t *s = host->sessions[i];
+            if (!s || !s->rtc || !atomic_load(&s->connected) ||
+                atomic_load(&s->tearing_down) || tr_x11_virtual_id(s->display_id)) continue;
+            atomic_fetch_add(&s->external_refs, 1);
+            targets[target_count++] = s;
         }
-        if (i == TR_MAX_SESSIONS - 1) has_viewer = false;
     }
     pthread_mutex_unlock(&host->mu);
-    if (!has_viewer) return;
+    if (target_count == 0) return;
 
     uint8_t fetch_frame[] = {0x12, 0x01, 0x00, 0x00, 0x00, 0x00};
     uint8_t *frame = fetch_frame;
@@ -367,11 +370,11 @@ void tr_host_on_x11_clipboard_changed(const char *mime, const uint8_t *data, siz
         char token[64] = {0};
         char name[256] = {0};
         if (!tr_transfer_stage_download_data(host->transfer, data, len, "clipboard-image.png",
-                                             token, sizeof(token), name, sizeof(name))) return;
+                                             token, sizeof(token), name, sizeof(name))) goto out;
         size_t token_len = strlen(token), name_len = strlen(name);
         frame_len = 3 + 8 + 2 + token_len + 2 + name_len;
         frame = malloc(frame_len);
-        if (!frame) return;
+        if (!frame) goto out;
         allocated = true;
         size_t off = 0;
         frame[off++] = 0x13;
@@ -389,7 +392,7 @@ void tr_host_on_x11_clipboard_changed(const char *mime, const uint8_t *data, siz
     } else if (strncmp(mime, "text/", 5) == 0 || strcmp(mime, "UTF8_STRING") == 0) {
         if (len <= 64u * 1024u) {
             frame = malloc(6 + len);
-            if (!frame) return;
+            if (!frame) goto out;
             allocated = true;
             frame[0] = 0x12;
             frame[1] = 0x00;
@@ -402,26 +405,26 @@ void tr_host_on_x11_clipboard_changed(const char *mime, const uint8_t *data, siz
             frame_len = 6 + len;
         }
     } else {
-        return;
+        goto out;
     }
 
-    pthread_mutex_lock(&host->mu);
-    if (!host->stopping) {
-        for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
-            tr_session_t *s = host->sessions[i];
-            if (!s || !s->rtc || !atomic_load(&s->connected) ||
-                atomic_load(&s->tearing_down) || tr_x11_virtual_id(s->display_id)) continue;
-            (void)tailrtc_send_datachannel_binary(s->rtc, frame, frame_len);
-        }
+    /* Keep the session pinned by external_refs, but never hold host->mu while
+     * entering TailRTC (media/input callbacks may acquire other locks). */
+    for (int i = 0; i < target_count; ++i) {
+        (void)tailrtc_send_datachannel_binary(targets[i]->rtc, frame, frame_len);
     }
-    pthread_mutex_unlock(&host->mu);
+out:
     if (allocated) free(frame);
+    for (int i = 0; i < target_count; ++i) {
+        atomic_fetch_sub(&targets[i]->external_refs, 1);
+    }
 }
 
 void tr_host_teardown_session_resources(tr_session_t *s) {
     if (!s) return;
     atomic_store(&s->tearing_down, true);
     atomic_store(&s->connected, false);
+    while (atomic_load(&s->external_refs) > 0) usleep(1000);
     if (s->audio) {
         tr_audio_stop(s->audio);
         tr_audio_destroy(s->audio);

@@ -8,6 +8,7 @@
 
 #include <X11/Xatom.h>
 #include <X11/extensions/Xfixes.h>
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -67,8 +68,13 @@ static void *watch_thread(void *arg) {
     while (!atomic_load(&watch->stop)) {
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
         int rc = poll(&pfd, 1, 500);
-        if (rc < 0) continue;
-        if (rc == 0 || !(pfd.revents & POLLIN)) continue;
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (rc == 0) continue;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+        if (!(pfd.revents & POLLIN)) continue;
 
         while (XPending(watch->display) > 0) {
             XEvent event;

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TR_AUTH_MAX_FAILS            10
+#define TR_AUTH_MAX_FAILS            5
 #define TR_AUTH_WINDOW_MS            60000ULL
 
 static bool is_loopback_ip(const char *ip) {

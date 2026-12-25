@@ -27,9 +27,9 @@ jobs:
               repo,
               issue_number,
               body: [
-                "Thanks for your interest in **TailRemote**!",
+                "Thanks for your interest in **TailRemoteX11**!",
                 "",
-                "TailRemote is open source with a clean-room codebase - to keep the native hosts minimal and maintain strict architectural consistency across macOS and Windows, external pull requests are closed automatically. No PRs, code patches, or implementations are needed; please open an [Issue](https://github.com/LewisOrton/tailremote/issues) instead with clear reproduction steps, minimal test cases, redacted `tailremote status` diagnostics, or design directions.",
+                "This is a narrowly scoped Linux/X11 fork, so external pull requests are closed automatically. Please open an [Issue](https://github.com/iamcheyan/tailremotex11/issues) instead with clear reproduction steps, minimal test cases, redacted `tailremote status` diagnostics, or design directions. Upstream TailRemote issues belong at https://github.com/LewisOrton/tailremote/issues.",
               ].join("\n"),
             });
 

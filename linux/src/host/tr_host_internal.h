@@ -65,6 +65,7 @@ typedef struct tr_session {
     atomic_bool connected;
     atomic_bool pacer_active;
     atomic_bool tearing_down;
+    atomic_int external_refs;
     atomic_bool capture_dmabuf;
     atomic_uint_fast64_t frames_encoded;
     atomic_uint_fast64_t disconnected_ms;

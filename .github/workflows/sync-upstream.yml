@@ -7,14 +7,17 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: sync-upstream-main
+  group: sync-upstream-pr
   cancel-in-progress: false
 
 jobs:
   sync-and-verify:
     runs-on: ubuntu-latest
+    env:
+      SYNC_BRANCH: automation/sync-upstream-${{ github.run_id }}
     steps:
       - name: Check out main
         uses: actions/checkout@v4
@@ -22,7 +25,7 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Fetch and merge upstream
+      - name: Fetch and prepare upstream merge
         id: merge
         shell: bash
         run: |
@@ -31,12 +34,16 @@ jobs:
           git fetch upstream main
           if git merge-base --is-ancestor upstream/main HEAD; then
             echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "upstream_short=" >> "$GITHUB_OUTPUT"
             echo "Upstream has no commits missing from main."
             exit 0
           fi
+          UPSTREAM_SHORT=$(git rev-parse --short upstream/main)
           echo "updated=true" >> "$GITHUB_OUTPUT"
+          echo "upstream_short=${UPSTREAM_SHORT}" >> "$GITHUB_OUTPUT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$SYNC_BRANCH"
           git merge --no-edit upstream/main
 
       - name: Install host build dependencies
@@ -92,6 +99,22 @@ jobs:
           cmake --build build-tailrtc-openssl --parallel
           ctest --test-dir build-tailrtc-openssl --output-on-failure
 
-      - name: Push verified merge
+      - name: Open pull request for verified upstream merge
         if: steps.merge.outputs.updated == 'true'
-        run: git push origin HEAD:main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_SHORT: ${{ steps.merge.outputs.upstream_short }}
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          cat > pr-body.md <<EOF
+          Automated upstream sync from LewisOrton/tailremote@${UPSTREAM_SHORT}.
+
+          This branch was merged and verified by the Sync upstream workflow (Debian X11, Arch X11, Web/JS, and TailRTC checks) before this pull request was opened. Review conflict/adjustment commits and wait for CI checks before merging.
+          EOF
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base main \
+            --head "$SYNC_BRANCH" \
+            --title "chore: sync upstream ${UPSTREAM_SHORT}" \
+            --body-file pr-body.md

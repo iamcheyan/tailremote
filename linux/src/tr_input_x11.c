@@ -7,12 +7,19 @@
 #include <X11/extensions/scrnsaver.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 
 struct tr_input_x11 {
     Display *display;
     pthread_mutex_t lock;
     char output[64];
+    int screen;
+    Window root;
+    int origin_x, origin_y, geometry_width, geometry_height;
+    uint64_t geometry_checked_ms;
+    bool geometry_valid;
     bool keys[256];
     unsigned buttons;
     double wheel_x, wheel_y;
@@ -22,6 +29,60 @@ struct tr_input_x11 {
 
 static pthread_once_t x11_once = PTHREAD_ONCE_INIT;
 static void init_x11(void) { (void)XInitThreads(); }
+
+static uint64_t input_monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
+}
+
+/* Keep RandR monitor geometry off the per-move hot path. Refresh at most
+ * once a second while the display remains connected. */
+static void refresh_geometry_locked(tr_input_x11_t *in) {
+    Display *d = in->display;
+    in->geometry_valid = false;
+    in->geometry_checked_ms = input_monotonic_ms();
+    if (!d) return;
+    XWindowAttributes attr;
+    if (!XGetWindowAttributes(d, in->root, &attr)) return;
+    int ox = 0, oy = 0, width = attr.width, height = attr.height;
+    int rr_event, rr_error, major = 1, minor = 5;
+    if (XRRQueryExtension(d, &rr_event, &rr_error) &&
+        XRRQueryVersion(d, &major, &minor) &&
+        (major > 1 || (major == 1 && minor >= 5))) {
+        /* Match capture's RandR 1.5 monitor names (not connector names). */
+        int count = 0;
+        XRRMonitorInfo *monitors = XRRGetMonitors(d, in->root, True, &count);
+        /* A single RandR monitor is the full X screen for default routing.
+         * Use root dimensions to avoid stale synthetic monitor geometry on
+         * Xvfb and single-output X servers. */
+        if (!in->output[0] && count == 1) {
+            width = attr.width;
+            height = attr.height;
+        }
+        int selected = -1;
+        for (int i = 0; monitors && i < count; ++i) {
+            if (monitors[i].width <= 0 || monitors[i].height <= 0) continue;
+            char *name = XGetAtomName(d, monitors[i].name);
+            if (in->output[0]) {
+                if (name && strcmp(in->output, name) == 0) selected = i;
+            } else if (selected < 0 || monitors[i].primary) {
+                selected = i;
+            }
+            if (name) XFree(name);
+        }
+        if (selected >= 0 && (in->output[0] || count != 1)) {
+            ox = monitors[selected].x; oy = monitors[selected].y;
+            width = monitors[selected].width; height = monitors[selected].height;
+        }
+        if (monitors) XRRFreeMonitors(monitors);
+    }
+    in->origin_x = ox;
+    in->origin_y = oy;
+    in->geometry_width = width;
+    in->geometry_height = height;
+    in->geometry_valid = width > 0 && height > 0;
+}
 
 tr_input_x11_t *tr_input_x11_create(const char *output) {
     pthread_once(&x11_once, init_x11);
@@ -51,7 +112,10 @@ tr_input_x11_t *tr_input_x11_create(const char *output) {
         XScreenSaverQueryExtension(in->display, &event, &error) &&
         XScreenSaverQueryVersion(in->display, &major, &minor) &&
         (major > 1 || (major == 1 && minor >= 1));
+    in->screen = DefaultScreen(in->display);
+    in->root = RootWindow(in->display, in->screen);
     snprintf(in->output, sizeof(in->output), "%s", output ? output : "");
+    refresh_geometry_locked(in);
     return in;
 }
 
@@ -93,16 +157,19 @@ void tr_input_x11_set_output(tr_input_x11_t *in, const char *output) {
         }
         in->display = NULL;
         in->idle_inhibited = in->idle_inhibit_supported = false;
+        in->geometry_valid = false;
         snprintf(in->output, sizeof(in->output), "%s", target);
         if (next && XTestQueryExtension(next, &event, &error, &major, &minor)) {
             in->display = next;
+            in->screen = DefaultScreen(next);
+            in->root = RootWindow(next, in->screen);
             in->idle_inhibit_supported =
                 XScreenSaverQueryExtension(next, &event, &error) &&
                 XScreenSaverQueryVersion(next, &major, &minor) &&
                 (major > 1 || (major == 1 && minor >= 1));
             in->idle_inhibited = inhibit && in->idle_inhibit_supported;
             if (in->idle_inhibited) XScreenSaverSuspend(next, True);
-            snprintf(in->output, sizeof(in->output), "%s", target);
+            refresh_geometry_locked(in);
             XFlush(next);
         } else if (next) {
             tr_x11_close_display(next);
@@ -137,50 +204,16 @@ void tr_input_x11_move(tr_input_x11_t *in, double x, double y) {
     pthread_mutex_lock(&in->lock);
     Display *d = in->display;
     if (!d) { pthread_mutex_unlock(&in->lock); return; }
-    int screen = DefaultScreen(d);
-    Window root = RootWindow(d, screen);
-    XWindowAttributes attr;
-    if (!XGetWindowAttributes(d, root, &attr)) {
-        pthread_mutex_unlock(&in->lock);
-        return;
+    uint64_t now = input_monotonic_ms();
+    if (!in->geometry_valid || now - in->geometry_checked_ms >= 1000ULL)
+        refresh_geometry_locked(in);
+    if (in->geometry_valid) {
+        XTestFakeMotionEvent(d, in->screen,
+                             in->origin_x + (int)lround(x * (in->geometry_width - 1)),
+                             in->origin_y + (int)lround(y * (in->geometry_height - 1)),
+                             CurrentTime);
+        XFlush(d);
     }
-    int ox = 0, oy = 0, width = attr.width, height = attr.height;
-    int rr_event, rr_error, major = 1, minor = 5;
-    if (XRRQueryExtension(d, &rr_event, &rr_error) &&
-        XRRQueryVersion(d, &major, &minor) &&
-        (major > 1 || (major == 1 && minor >= 5))) {
-        /* Match capture's RandR 1.5 monitor names (not connector names). */
-        int count = 0;
-        XRRMonitorInfo *monitors = XRRGetMonitors(d, root, True, &count);
-        /* A single RandR monitor is the full X screen for default routing.
-         * Use the root framebuffer dimensions to avoid stale synthetic
-         * monitor geometry on Xvfb and single-output X servers. */
-        if (!in->output[0] && count == 1) {
-            ox = oy = 0;
-            width = attr.width;
-            height = attr.height;
-        }
-        int selected = -1;
-        for (int i = 0; monitors && i < count; ++i) {
-            if (monitors[i].width <= 0 || monitors[i].height <= 0) continue;
-            char *name = XGetAtomName(d, monitors[i].name);
-            if (in->output[0]) {
-                if (name && strcmp(in->output, name) == 0) selected = i;
-            } else if (selected < 0 || monitors[i].primary) {
-                selected = i;
-            }
-            if (name) XFree(name);
-        }
-        if (selected >= 0 && (in->output[0] || count != 1)) {
-            ox = monitors[selected].x; oy = monitors[selected].y;
-            width = monitors[selected].width; height = monitors[selected].height;
-        }
-        if (monitors) XRRFreeMonitors(monitors);
-    }
-    if (width > 0 && height > 0)
-        XTestFakeMotionEvent(d, screen, ox + (int)lround(x * (width - 1)),
-                             oy + (int)lround(y * (height - 1)), CurrentTime);
-    XFlush(d);
     pthread_mutex_unlock(&in->lock);
 }
 

@@ -88,7 +88,7 @@ void tr_host_handle_drop_target(tr_host_t *host, tailhttp_conn_t *conn, const ta
 }
 
 static char *clipboard_text_for_display(const char *display) {
-    char mime[128];
+    char mime[128] = {0};
     uint8_t *data = NULL;
     size_t len = 0;
     if (tr_clipboard_read_for_display(display, mime, sizeof(mime), &data, &len) != 0 || !data) {

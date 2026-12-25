@@ -206,6 +206,28 @@ int main(void) {
              (unsigned)direct_port);
     assert(send_http_status(direct_port, req, NULL, 0) == 401);
 
+    /* Direct Mode authentication allows five failures per window, then 429. */
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        snprintf(req, sizeof(req),
+                 "POST /api/auth HTTP/1.1\r\n"
+                 "Host: 127.0.0.1:%u\r\n"
+                 "Origin: http://127.0.0.1:%u\r\n"
+                 "Content-Type: application/json\r\n"
+                 "Content-Length: 15\r\n"
+                 "Connection: close\r\n\r\n{\"token\":\"bad\"}",
+                 (unsigned)direct_port, (unsigned)direct_port);
+        assert(send_http_status(direct_port, req, NULL, 0) == 401);
+    }
+    snprintf(req, sizeof(req),
+             "POST /api/auth HTTP/1.1\r\n"
+             "Host: 127.0.0.1:%u\r\n"
+             "Origin: http://127.0.0.1:%u\r\n"
+             "Content-Type: application/json\r\n"
+             "Content-Length: 15\r\n"
+             "Connection: close\r\n\r\n{\"token\":\"bad\"}",
+             (unsigned)direct_port, (unsigned)direct_port);
+    assert(send_http_status(direct_port, req, NULL, 0) == 429);
+
     snprintf(req, sizeof(req),
              "POST /api/direct HTTP/1.1\r\n"
              "Host: 127.0.0.1:%u\r\n"

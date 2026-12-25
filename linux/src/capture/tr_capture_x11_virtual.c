@@ -47,6 +47,21 @@ static int dispatch_x_error(Display *display, XErrorEvent *event) {
     return previous_x_error_handler ? previous_x_error_handler(display, event) : 0;
 }
 
+/* Xlib calls exit(1) after an I/O error when no handlers are installed.
+ * Keep the long-lived host alive if an Xvfb/XRDP display disappears; callers
+ * observe failed requests and tear down or reconnect their own display. */
+static int dispatch_x_io_error(Display *display) {
+    fprintf(stderr, "[x11] connection to display lost\n");
+    (void)display;
+    return 0;
+}
+
+static void dispatch_x_io_exit(Display *display, void *userdata) {
+    (void)display;
+    (void)userdata;
+    /* Returning from this hook overrides Xlib's default exit(1). */
+}
+
 
 static bool executable_path(const char *name, char *result, size_t capacity) {
     const char *path = getenv("PATH");
@@ -139,6 +154,7 @@ static void cleanup(void) {
 static void initialize(void) {
     XInitThreads();
     previous_x_error_handler = XSetErrorHandler(dispatch_x_error);
+    (void)XSetIOErrorHandler(dispatch_x_io_error);
     atexit(cleanup);
 }
 
@@ -256,6 +272,7 @@ static Display *open_locked(const char *name, bool owned) {
     if (owned) XSetAuthorization("MIT-MAGIC-COOKIE-1", 18, (char *)desktop.cookie, 16);
     Display *display = XOpenDisplay(name);
     if (owned) XSetAuthorization(NULL, 0, NULL, 0);
+    if (display) XSetIOErrorExitHandler(display, dispatch_x_io_exit, NULL);
     return display;
 }
 

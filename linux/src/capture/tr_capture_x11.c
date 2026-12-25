@@ -254,31 +254,38 @@ static bool capture_frame(tr_capture_t *cap, x11_capture_t *x) {
         int h = x->output.height < a.height - top ? x->output.height : a.height - top;
         if (w > 0 && h > 0) (void)prepare_shm(x, w, h);
     }
-    /* Validate dimensions again under the grab, as RandR may have resized
-     * between SHM allocation and GetImage. Conversion/encoding is outside. */
-    XGrabServer(x->display);
+    /* Do not grab the X server on the per-frame path: that freezes input,
+     * clipboard watchers and unrelated clients at 60-240 Hz. Catch RandR
+     * races with the per-display error trap and retry on the next frame. */
+    if (!tr_x11_error_trap_begin(x->display)) return true;
+    bool attrs_ok = false;
     int width = 0, height = 0;
     if (XGetWindowAttributes(x->display, x->root, &a) && left >= 0 && top >= 0) {
+        attrs_ok = true;
         width = x->output.width < a.width - left ? x->output.width : a.width - left;
         height = x->output.height < a.height - top ? x->output.height : a.height - top;
         if (width > 0 && height > 0 && a.visual->class == TrueColor) {
             if (x->shm_attached && x->shm_image &&
-                x->shm_image->width == width && x->shm_image->height == height) {
-                if (XShmGetImage(x->display, x->root, x->shm_image, left, top, AllPlanes)) {
-                    image = x->shm_image;
-                } else {
-                    release_shm(x);
-                    x->try_shm = false;
-                }
+                x->shm_image->width == width && x->shm_image->height == height &&
+                XShmGetImage(x->display, x->root, x->shm_image, left, top, AllPlanes)) {
+                image = x->shm_image;
             }
             if (!image)
                 image = XGetImage(x->display, x->root, left, top, (unsigned)width,
                                   (unsigned)height, AllPlanes, ZPixmap);
         }
     }
-    XUngrabServer(x->display);
-    XFlush(x->display);
-    if (!image) return false;
+    bool no_errors = tr_x11_error_trap_end(x->display);
+    if (!attrs_ok) {
+        if (image && image != x->shm_image) XDestroyImage(image);
+        return false;
+    }
+    if (!no_errors) {
+        if (image && image != x->shm_image) XDestroyImage(image);
+        if (x->shm_attached || x->shm_image) release_shm(x);
+        return true;
+    }
+    if (!image) return true;
     size_t size = (size_t)width * height * 4;
     if (size > x->pixels_size) {
         uint8_t *pixels = realloc(x->pixels, size);
