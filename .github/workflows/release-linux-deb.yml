@@ -1,0 +1,117 @@
+name: Release Linux Debian packages
+
+on:
+  push:
+    tags:
+      - 'v*-x11.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing X11 release tag to build and attach packages to
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build .deb (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Select release version
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9][A-Za-z0-9.+~-]*-x11\.[0-9]+$ ]]; then
+            echo "::error::Expected an X11 release tag such as v2.1.0-x11.6; got '$RELEASE_TAG'."
+            exit 1
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libssl-dev libwayland-dev wayland-protocols libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libxss-dev \
+            libva-dev libdrm-dev libgbm-dev libx264-dev \
+            xclip xvfb xauth xfwm4 xterm dbus-x11 thunar \
+            python3 nodejs npm dpkg-dev binutils
+          sudo npm install --global esbuild@0.28.2
+
+      - name: Build and test Linux host
+        run: |
+          cmake -S linux -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTAILREMOTE_VERSION="${{ steps.version.outputs.version }}"
+          cmake --build build-linux --parallel 2
+          ctest --test-dir build-linux --output-on-failure
+          node --test tests/*.test.mjs
+          python3 scripts/minify-web.py --check
+
+      - name: Build Debian package
+        run: |
+          ./linux/packaging/deb/build-deb.sh \
+            --binary build-linux/tailremote \
+            --version "${{ steps.version.outputs.version }}" \
+            --arch "${{ matrix.arch }}" \
+            --out-dir dist
+          dpkg-deb --info "dist/tailremote_${{ steps.version.outputs.version }}_${{ matrix.arch }}.deb"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-deb-${{ matrix.arch }}
+          path: dist/tailremote_*.deb
+          if-no-files-found: error
+
+  publish:
+    name: Attach Debian packages to GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download amd64 package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-deb-amd64
+          path: release-artifacts
+
+      - name: Download arm64 package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-deb-arm64
+          path: release-artifacts
+
+      - name: Create or update X11 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-artifacts/*.deb --clobber
+          else
+            gh release create "$RELEASE_TAG" release-artifacts/*.deb \
+              --title "TailRemote X11 ${RELEASE_TAG}" \
+              --generate-notes \
+              --prerelease
+          fi
