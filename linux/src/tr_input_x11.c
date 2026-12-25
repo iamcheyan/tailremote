@@ -152,6 +152,14 @@ void tr_input_x11_move(tr_input_x11_t *in, double x, double y) {
         /* Match capture's RandR 1.5 monitor names (not connector names). */
         int count = 0;
         XRRMonitorInfo *monitors = XRRGetMonitors(d, root, True, &count);
+        /* A single RandR monitor is the full X screen for default routing.
+         * Use the root framebuffer dimensions to avoid stale synthetic
+         * monitor geometry on Xvfb and single-output X servers. */
+        if (!in->output[0] && count == 1) {
+            ox = oy = 0;
+            width = attr.width;
+            height = attr.height;
+        }
         int selected = -1;
         for (int i = 0; monitors && i < count; ++i) {
             if (monitors[i].width <= 0 || monitors[i].height <= 0) continue;
@@ -163,7 +171,7 @@ void tr_input_x11_move(tr_input_x11_t *in, double x, double y) {
             }
             if (name) XFree(name);
         }
-        if (selected >= 0) {
+        if (selected >= 0 && (in->output[0] || count != 1)) {
             ox = monitors[selected].x; oy = monitors[selected].y;
             width = monitors[selected].width; height = monitors[selected].height;
         }

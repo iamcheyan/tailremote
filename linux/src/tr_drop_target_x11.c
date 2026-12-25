@@ -50,6 +50,23 @@ int tr_dnd_x11_output(Display *d, const char *name,
     }
     int count = 0, pick = -1;
     XRRMonitorInfo *ms = monitors(d, &count);
+    /* Xvfb and some single-output X servers expose a synthetic RandR monitor
+     * whose geometry can lag the screen framebuffer. The default output is
+     * the screen in this case; named physical monitors still use RandR. */
+    if ((!name || !name[0]) && count == 1) {
+        XWindowAttributes a;
+        if (XGetWindowAttributes(d, DefaultRootWindow(d), &a) &&
+            a.width > 0 && a.height > 0) {
+            *x = *y = 0; *w = a.width; *h = a.height;
+            if (selected && cap) {
+                char fallback[64];
+                snprintf(fallback, sizeof(fallback), "x11-screen-%d", DefaultScreen(d));
+                snprintf(selected, cap, "%s", fallback);
+            }
+            XRRFreeMonitors(ms);
+            return 0;
+        }
+    }
     for (int i = 0; ms && i < count; i++) {
         if (ms[i].width <= 0 || ms[i].height <= 0) continue;
         char *n = XGetAtomName(d, ms[i].name);
