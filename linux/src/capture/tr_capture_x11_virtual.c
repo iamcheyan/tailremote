@@ -121,7 +121,7 @@ static void clear_locked(void) {
         /* D-Bus activated settings helpers can flush once after the bus exits.
          * Wait boundedly for those final writes rather than leaving an orphan
          * config directory (notably when running tests as root in containers). */
-        for (int attempt = 0; attempt < 100; ++attempt) {
+        for (int attempt = 0; attempt < 500; ++attempt) {
             struct stat remaining;
             remove_private_tree(desktop.directory, 0);
             if (lstat(desktop.directory, &remaining) != 0 && errno == ENOENT) break;
