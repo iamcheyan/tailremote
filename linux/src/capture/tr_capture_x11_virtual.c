@@ -133,13 +133,18 @@ static void clear_locked(void) {
     reap(&desktop.server);
     if (desktop.authority[0]) unlink(desktop.authority);
     if (desktop.owns_directory) {
-        /* D-Bus activated settings helpers can flush once after the bus exits.
-         * Wait boundedly for those final writes rather than leaving an orphan
-         * config directory (notably when running tests as root in containers). */
-        for (int attempt = 0; attempt < 500; ++attempt) {
+        /* D-Bus activated settings helpers can recreate/flush once after the
+         * bus exits. Require the directory to stay gone for a short quiet
+         * period rather than accepting the first transient ENOENT. */
+        int absent_checks = 0;
+        for (int attempt = 0; attempt < 800; ++attempt) {
             struct stat remaining;
             remove_private_tree(desktop.directory, 0);
-            if (lstat(desktop.directory, &remaining) != 0 && errno == ENOENT) break;
+            if (lstat(desktop.directory, &remaining) != 0 && errno == ENOENT) {
+                if (++absent_checks >= 25) break;
+            } else {
+                absent_checks = 0;
+            }
             usleep(10000);
         }
     }
