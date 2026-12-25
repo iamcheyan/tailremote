@@ -84,6 +84,8 @@ struct tr_host {
     char hostname[128];
     const char *device_type;
     char direct_token[65];
+    char local_key[65];
+    bool local_key_written;
     char url[320];
     char headless_name[64];
     bool dynamic_headless;
@@ -124,7 +126,7 @@ struct tr_host {
 
 /* tr_host.c */
 uint64_t tr_host_now_ms(void);
-void tr_host_generate_random_hex(char *out, size_t nbytes);
+bool tr_host_generate_random_hex(char *out, size_t nbytes);
 void tr_host_refresh_idle_inhibit_locked(tr_host_t *host);
 bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s);
 void tr_host_wake_reaper(tr_host_t *host);

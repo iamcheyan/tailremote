@@ -104,6 +104,7 @@ set(TR_LINUX_SOURCES
   ${TR_WOL_SOURCES}
   src/host/tr_host.c
   src/host/tr_host_http.c
+  src/host/tr_tailscale_proxy_peer.c
   src/host/tr_host_status.c
   src/host/tr_host_media.c
   src/host/tr_host_offer.c
@@ -416,6 +417,53 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_tailscale_proxy_peer
+    tests/test_tailscale_proxy_peer.c
+    src/host/tr_tailscale_proxy_peer.c
+  )
+  target_include_directories(test_tailscale_proxy_peer PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_tailscale_proxy_peer PRIVATE _GNU_SOURCE)
+  target_compile_options(test_tailscale_proxy_peer PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_tailscale_proxy_peer COMMAND test_tailscale_proxy_peer)
+
+  add_executable(test_local_auth
+    tests/test_local_auth.c
+    src/tr_settings.c
+    src/tr_json.c
+    src/tailhttp/tailhttp_request.c
+  )
+  target_include_directories(test_local_auth PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_local_auth PRIVATE _GNU_SOURCE)
+  target_compile_options(test_local_auth PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_local_auth COMMAND test_local_auth)
+
+  add_executable(test_host_auth
+    tests/test_host_auth.c
+    src/host/tr_host_http.c
+    src/tr_settings.c
+    src/tr_json.c
+  )
+  target_include_directories(test_host_auth PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc/include"
+  )
+  target_compile_definitions(test_host_auth PRIVATE _GNU_SOURCE)
+  target_compile_options(test_host_auth PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_host_auth PRIVATE tailhttp pthread)
+  add_test(NAME test_host_auth COMMAND test_host_auth)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

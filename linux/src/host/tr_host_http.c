@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_tailscale_proxy_peer.h"
 #include "tr_settings.h"
 
 #include <arpa/inet.h>
@@ -45,7 +46,10 @@ bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, 
     uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
     char expected_host[64];
     snprintf(expected_host, sizeof(expected_host), "127.0.0.1:%u", (unsigned)bound_port);
-    return strcmp(host_hdr, expected_host) == 0;
+    if (strcmp(host_hdr, expected_host) != 0) return false;
+    const char *local_hdr = tailhttp_header(req, TR_LOCAL_KEY_HEADER);
+    if (!local_hdr || !local_hdr[0] || !host->local_key[0]) return false;
+    return tailhttp_const_time_eq(local_hdr, host->local_key);
 }
 
 static bool is_tailnet_ip(const char *ip) {
@@ -317,7 +321,10 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
                  (unsigned)bound_port);
     } else {
         char caller_ip[64] = {0};
-        if (!is_loopback_ip(req->peer_ip) || !extract_xff_last_ip(req, caller_ip, sizeof(caller_ip))) {
+        uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
+        if (!is_loopback_ip(req->peer_ip) ||
+            !tr_tailscale_is_trusted_loopback_proxy(req->peer_ip, req->peer_port, bound_port) ||
+            !extract_xff_last_ip(req, caller_ip, sizeof(caller_ip))) {
             tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
             return;
         }

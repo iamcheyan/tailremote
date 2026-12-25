@@ -2,10 +2,14 @@
 #include "tr_settings.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -56,32 +60,52 @@ uint64_t tr_host_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
-void tr_host_generate_random_hex(char *out, size_t nbytes) {
+bool tr_host_generate_random_hex(char *out, size_t nbytes) {
+    if (!out || nbytes == 0 || nbytes > 32) {
+        if (out) out[0] = '\0';
+        return false;
+    }
     uint8_t raw[32];
-    if (nbytes > sizeof(raw)) nbytes = sizeof(raw);
-    int fd = open("/dev/urandom", O_RDONLY);
     size_t got = 0;
-    if (fd >= 0) {
+#ifdef __linux__
+    while (got < nbytes) {
+        ssize_t r = getrandom(raw + got, nbytes - got, 0);
+        if (r > 0) {
+            got += (size_t)r;
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == ENOSYS) break;
+        out[0] = '\0';
+        return false;
+    }
+#endif
+    if (got < nbytes) {
+        int fd = open("/dev/urandom", O_RDONLY);
+        if (fd < 0) {
+            out[0] = '\0';
+            return false;
+        }
         while (got < nbytes) {
             ssize_t r = read(fd, raw + got, nbytes - got);
-            if (r <= 0) break;
-            got += (size_t)r;
+            if (r > 0) {
+                got += (size_t)r;
+                continue;
+            }
+            if (r < 0 && errno == EINTR) continue;
+            close(fd);
+            out[0] = '\0';
+            return false;
         }
         close(fd);
     }
-    if (got < nbytes) {
-        uint64_t s = tr_host_now_ms() ^ ((uint64_t)getpid() << 16);
-        for (size_t i = got; i < nbytes; ++i) {
-            s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-            raw[i] = (uint8_t)(s >> 32);
-        }
-    }
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < nbytes; ++i) {
-        out[i * 2]     = hex[raw[i] >> 4];
+        out[i * 2] = hex[raw[i] >> 4];
         out[i * 2 + 1] = hex[raw[i] & 0xF];
     }
     out[nbytes * 2] = '\0';
+    return true;
 }
 
 void tr_host_refresh_idle_inhibit_locked(tr_host_t *host) {
@@ -423,6 +447,15 @@ int tr_host_start(tr_host_t *host) {
     host->stopping = false;
     pthread_mutex_unlock(&host->mu);
 
+    if (!host->cfg.direct_mode) {
+        if (!tr_host_generate_random_hex(host->local_key, TR_LOCAL_KEY_BYTES) ||
+            !tr_settings_write_local_key(host->local_key)) {
+            host->local_key[0] = '\0';
+            return -1;
+        }
+        host->local_key_written = true;
+    }
+
     if (host->cfg.headless) {
         tr_display_t d[4];
         if (tr_capture_list_displays(d, 4) <= 0) {
@@ -436,7 +469,13 @@ int tr_host_start(tr_host_t *host) {
         snprintf(host->hostname, sizeof(host->hostname), "%s", host->ts.hostname);
     }
 
-    if (tr_host_start_http(host) != 0) return -1;
+    if (tr_host_start_http(host) != 0) {
+        if (host->local_key_written) {
+            tr_settings_remove_local_key(host->local_key);
+            host->local_key_written = false;
+        }
+        return -1;
+    }
 
     uint16_t bound_port = tailhttp_port(host->http);
     if (host->cfg.direct_mode) {
@@ -507,6 +546,10 @@ void tr_host_stop(tr_host_t *host) {
         tailhttp_stop(host->http);
         tailhttp_destroy(host->http);
         host->http = NULL;
+    }
+    if (host->local_key_written) {
+        tr_settings_remove_local_key(host->local_key);
+        host->local_key_written = false;
     }
     if (host->direct_http) {
         tailhttp_stop(host->direct_http);
