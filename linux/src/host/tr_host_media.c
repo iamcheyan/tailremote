@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "../capture/tr_capture_x11_virtual.h"
 #include "transfer_pacer.h"
 
 #include <stdio.h>
@@ -192,6 +193,10 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     if (strcmp(label, "input") == 0) {
         const char *msg = "{\"type\":\"cursor-embedded\",\"embedded\":false}";
         tailrtc_send_datachannel(s->rtc, msg, strlen(msg));
+        if (tr_capture_is_x11()) {
+            static const uint8_t fetch_clipboard[] = {0x12, 0x01, 0x00, 0x00, 0x00, 0x00};
+            tailrtc_send_datachannel_binary(s->rtc, fetch_clipboard, sizeof(fetch_clipboard));
+        }
     }
 }
 
@@ -334,6 +339,40 @@ tr_capture_t *tr_host_create_capture(tr_session_t *s) {
 void tr_host_start_audio(tr_session_t *s) {
     s->audio = tr_audio_create(on_audio_packet, s);
     if (s->audio) tr_audio_start(s->audio);
+}
+
+void tr_host_on_x11_clipboard_changed(const uint8_t *text, size_t len, void *userdata) {
+    tr_host_t *host = (tr_host_t *)userdata;
+    if (!host || !text || len == 0) return;
+
+    uint8_t fetch_frame[] = {0x12, 0x01, 0x00, 0x00, 0x00, 0x00};
+    uint8_t *frame = fetch_frame;
+    size_t frame_len = sizeof(fetch_frame);
+    if (len <= 64u * 1024u) {
+        frame = malloc(6 + len);
+        if (!frame) return;
+        frame[0] = 0x12;
+        frame[1] = 0x00;
+        uint32_t text_len = (uint32_t)len;
+        frame[2] = (uint8_t)text_len;
+        frame[3] = (uint8_t)(text_len >> 8);
+        frame[4] = (uint8_t)(text_len >> 16);
+        frame[5] = (uint8_t)(text_len >> 24);
+        memcpy(frame + 6, text, len);
+        frame_len = 6 + len;
+    }
+
+    pthread_mutex_lock(&host->mu);
+    if (!host->stopping) {
+        for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+            tr_session_t *s = host->sessions[i];
+            if (!s || !s->rtc || !atomic_load(&s->connected) ||
+                atomic_load(&s->tearing_down) || tr_x11_virtual_id(s->display_id)) continue;
+            (void)tailrtc_send_datachannel_binary(s->rtc, frame, frame_len);
+        }
+    }
+    pthread_mutex_unlock(&host->mu);
+    if (frame != fetch_frame) free(frame);
 }
 
 void tr_host_teardown_session_resources(tr_session_t *s) {

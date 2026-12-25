@@ -21,6 +21,8 @@
 #define TR_MAX_DISPLAYS              16
 #define TR_MAX_AUTH_TRACK            64
 
+typedef struct tr_x11_clipboard_watch tr_x11_clipboard_watch_t;
+
 typedef struct {
     bool active;
     uint64_t id;
@@ -101,6 +103,7 @@ struct tr_host {
     char direct_error[192];
     tr_transfer_t *transfer;
     tr_input_t *input;
+    tr_x11_clipboard_watch_t *clipboard_watch;
     tr_ts_status_t ts;
     tr_omarchy_theme_t omarchy;
     tr_sleep_inhibit_t sleep_inhibit;
@@ -155,6 +158,7 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
 tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
+void tr_host_on_x11_clipboard_changed(const uint8_t *text, size_t len, void *userdata);
 void tr_host_teardown_session_resources(tr_session_t *s);
 
 /* tr_host_offer.c */

@@ -105,6 +105,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host.c
   src/host/tr_host_http.c
   src/host/tr_tailscale_proxy_peer.c
+  src/host/tr_x11_clipboard_watch.c
   src/host/tr_host_status.c
   src/host/tr_host_media.c
   src/host/tr_host_offer.c
@@ -417,6 +418,23 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_x11_clipboard_watch
+    tests/test_x11_clipboard_watch.c
+    src/host/tr_x11_clipboard_watch.c
+  )
+  target_include_directories(test_x11_clipboard_watch PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_x11_clipboard_watch PRIVATE _GNU_SOURCE)
+  target_compile_options(test_x11_clipboard_watch PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_x11_clipboard_watch PRIVATE PkgConfig::X11 pthread)
+  if(XVFB_RUN)
+    add_test(NAME test_x11_clipboard_watch COMMAND ${XVFB_RUN} -a
+      -s "-screen 0 640x480x24" $<TARGET_FILE:test_x11_clipboard_watch>)
+    set_tests_properties(test_x11_clipboard_watch PROPERTIES TIMEOUT 10)
+  endif()
 
   add_executable(test_tailscale_proxy_peer
     tests/test_tailscale_proxy_peer.c

@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_x11_clipboard_watch.h"
 #include "tr_settings.h"
 
 #include <dirent.h>
@@ -517,6 +518,13 @@ int tr_host_start(tr_host_t *host) {
         pthread_mutex_unlock(&host->mu);
     }
 
+    if (tr_capture_is_x11()) {
+        host->clipboard_watch = tr_x11_clipboard_watch_start(
+            tr_host_on_x11_clipboard_changed, host);
+        if (!host->clipboard_watch)
+            fprintf(stderr, "[clipboard] X11 clipboard change watch unavailable\n");
+    }
+
     host->reaper_stop = false;
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
         host->reaper_started = true;
@@ -533,6 +541,10 @@ void tr_host_stop(tr_host_t *host) {
     pthread_mutex_lock(&host->mu);
     host->stopping = true;
     pthread_mutex_unlock(&host->mu);
+    if (host->clipboard_watch) {
+        tr_x11_clipboard_watch_stop(host->clipboard_watch);
+        host->clipboard_watch = NULL;
+    }
     if (host->reaper_started) {
         pthread_mutex_lock(&host->reaper_mu);
         host->reaper_stop = true;

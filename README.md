@@ -17,7 +17,7 @@ TailRemoteX11 works with an existing Xorg session, including common Debian deskt
 - Screen capture with RandR monitor discovery and XFixes cursor composition.
 - Keyboard, pointer, and scroll input through XTest.
 - Touch controls in the browser viewer.
-- PipeWire output audio and X11 clipboard integration.
+- PipeWire output audio and bidirectional X11 text clipboard synchronization.
 - Native XDND file drops to supported desktop applications.
 - An optional private Xvfb desktop with XFWM4 and xterm. This is a separate desktop; it does not extend or resize the existing Xorg or XRDP session.
 - Screen saver inhibition while viewers are connected, plus system sleep inhibition when authorized by the host system.
