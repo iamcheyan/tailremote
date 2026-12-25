@@ -6,14 +6,16 @@ TailRemoteX11 is a community maintained fork with native C11 **X11 (Xorg / XRDP)
 
 ## Install
 
+Download the fork's distinctly named `tailremotex11` package from [GitHub Releases](https://github.com/iamcheyan/tailremotex11/releases). Debian package filenames are `tailremotex11_VERSION_ARCH.deb`; Arch package filenames are `tailremotex11-VERSION-RELEASE-ARCH.pkg.tar.zst`. The package owns the existing `tailremote` command and system paths, so it replaces/conflicts with the upstream `tailremote` package and cannot be installed alongside it.
+
 - **Arch Linux / Omarchy (x86_64):**
   ```sh
-  sudo pacman -U tailremote-*.pkg.tar.zst
+  sudo pacman -U tailremotex11-*.pkg.tar.zst
   systemctl --user enable --now tailremote-host.service
   ```
 - **Ubuntu 24.04+ / Debian (amd64 / arm64):**
   ```sh
-  sudo apt install ./tailremote*amd64.deb   # or tailremote*arm64.deb
+  sudo apt install ./tailremotex11_*_amd64.deb   # or tailremotex11_*_arm64.deb
   systemctl --user enable --now tailremote-host.service
   ```
 

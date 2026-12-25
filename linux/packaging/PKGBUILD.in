@@ -1,5 +1,5 @@
 # Maintainer: TailRemoteX11 <https://github.com/iamcheyan/tailremotex11>
-pkgname=tailremote-bin
+pkgname=tailremotex11-bin
 pkgver=@VERSION@
 pkgrel=1
 pkgdesc="Native Linux remote desktop host over Tailscale (TailRemoteX11 fork)"
@@ -20,7 +20,7 @@ optdepends=(
 )
 provides=('tailremote')
 conflicts=('tailremote')
-install=arch/tailremote.install
+install=arch/tailremotex11.install
 
 source_x86_64=("${pkgname}-${pkgver}-x86_64.tar.gz::${url}/releases/download/v${pkgver}/tailremote-linux-x86_64.tar.gz")
 source_aarch64=("${pkgname}-${pkgver}-aarch64.tar.gz::${url}/releases/download/v${pkgver}/tailremote-linux-aarch64.tar.gz")

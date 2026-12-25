@@ -31,14 +31,14 @@ Open [GitHub Releases](https://github.com/iamcheyan/tailremotex11/releases) and 
 Install a downloaded Debian package with:
 
 ```sh
-sudo apt install ./tailremote_VERSION_amd64.deb
+sudo apt install ./tailremotex11_VERSION_amd64.deb
 ```
 
-Replace the filename with the downloaded package and use `arm64` for ARM systems. The executable and user service retain the upstream-compatible names `tailremote` and `tailremote-x11.service` / `tailremote-host.service`; the correct service depends on the desktop backend. Follow [docs/X11.md](docs/X11.md#user-service) to configure the X11 user service for your display and Xauthority file.
+Replace the filename with the downloaded package and use `arm64` for ARM systems. The Debian package is named `tailremotex11` and replaces/conflicts with the upstream `tailremote` package because both install the same `tailremote` executable and system files. The executable and user service retain the compatible names `tailremote` and `tailremote-x11.service` / `tailremote-host.service`; the correct service depends on the desktop backend. Follow [docs/X11.md](docs/X11.md#user-service) to configure the X11 user service for your display and Xauthority file.
 
 ### Automatic Linux package releases
 
-Pushing a version tag in the form `v2.1.0-x11.6` starts the GitHub Actions release workflow. It builds and checks `.deb` packages for `amd64` and `arm64`, then attaches both packages to that tag’s GitHub Release. The workflow source is [release-linux-deb.yml](.github/workflows/release-linux-deb.yml).
+Pushing a version tag in the form `v2.1.0-x11.6` starts the GitHub Actions release workflow. It builds and checks `tailremotex11` `.deb` packages for `amd64` and `arm64`, then attaches both packages to that tag’s GitHub Release. The workflow source is [release-linux-deb.yml](.github/workflows/release-linux-deb.yml).
 
 ## Build and run from source
 

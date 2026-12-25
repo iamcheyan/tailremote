@@ -1,4 +1,4 @@
-pkgname=tailremote
+pkgname=tailremotex11
 pkgver=2.0.0
 pkgrel=1
 pkgdesc="Native Linux remote desktop host over Tailscale (TailRemoteX11 fork)"
@@ -19,7 +19,9 @@ optdepends=(
     'tailscale: Tailnet HTTPS access'
     'ufw: automatic tailscale0 firewall rule on install'
 )
-install=tailremote.install
+install=tailremotex11.install
+provides=('tailremote')
+conflicts=('tailremote')
 options=('!debug')
 
 build() {

@@ -315,19 +315,19 @@ jobs:
           useradd -m builder
           WORK_DIR="/tmp/tailremote-arch-pkg"
           mkdir -p "$WORK_DIR" dist
-          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/tailremote.install "$WORK_DIR/"
+          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/tailremotex11.install "$WORK_DIR/"
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" "$WORK_DIR/PKGBUILD"
           chown -R builder:builder "$WORK_DIR"
           chmod -R a+rX "$PWD"
           echo 'COMPRESSZST=(zstd -c -T0 -19 -)' >> /etc/makepkg.conf
           su - builder -c "cd '$WORK_DIR' && TAILREMOTE_SRC_DIR='$PWD' makepkg -f --noconfirm"
-          cp "$WORK_DIR"/tailremote-*.pkg.tar.zst dist/
+          cp "$WORK_DIR"/tailremotex11-*.pkg.tar.zst dist/
           ls -lh dist/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-arch-x86_64
-          path: dist/tailremote-*.pkg.tar.zst
+          path: dist/tailremotex11-*.pkg.tar.zst
           if-no-files-found: error
 
   publish:
@@ -384,12 +384,12 @@ jobs:
           [[ -f "release-artifacts/TailRemote-${V}-windows-x64-setup.exe" ]] && cp "release-artifacts/TailRemote-${V}-windows-x64-setup.exe" "latest-aliases/TailRemote-windows-x64-setup.exe"
           [[ -f "release-artifacts/TailRemote-${V}-windows-x64.zip" ]] && cp "release-artifacts/TailRemote-${V}-windows-x64.zip" "latest-aliases/TailRemote-windows-x64.zip"
           shopt -s nullglob
-          for pkg in release-artifacts/tailremote-*.pkg.tar.zst; do
-            cp "$pkg" "latest-aliases/tailremote-x86_64.pkg.tar.zst"
+          for pkg in release-artifacts/tailremotex11-*.pkg.tar.zst; do
+            cp "$pkg" "latest-aliases/tailremotex11-x86_64.pkg.tar.zst"
             break
           done
-          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst > SHA256SUMS.txt)
-          (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-*; do sha256sum "$f" > "${f}.sha256"; done)
+          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremotex11-*.pkg.tar.zst > SHA256SUMS.txt)
+          (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-* tailremotex11-*; do sha256sum "$f" > "${f}.sha256"; done)
           ls -la release-artifacts latest-aliases
 
       - name: Create GitHub Release
@@ -429,7 +429,7 @@ jobs:
         with:
           subject-path: |
             release-artifacts/TailRemote-*
-            release-artifacts/tailremote-*.pkg.tar.zst
+            release-artifacts/tailremotex11-*.pkg.tar.zst
             release-artifacts/SHA256SUMS.txt
 
       - name: Upload fallback binaries to Cloudflare R2 (if configured)

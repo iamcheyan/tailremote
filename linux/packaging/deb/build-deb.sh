@@ -146,7 +146,7 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     cat > "${SHLIB_DIR}/debian/control" <<EOF
 Source: tailremote
 
-Package: tailremote
+Package: tailremotex11
 Architecture: ${ARCH}
 EOF
     SHLIBS_OUT="$(cd "$SHLIB_DIR" && dpkg-shlibdeps -O "${STAGE_DIR}/usr/bin/tailremote" 2>/dev/null || true)"
@@ -167,12 +167,14 @@ fi
 
 install -dm755 "${STAGE_DIR}/DEBIAN"
 cat > "${STAGE_DIR}/DEBIAN/control" <<EOF
-Package: tailremote
+Package: tailremotex11
 Version: ${VERSION}
 Section: net
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: CHEYAN <me@iamcheyan.com>
+Conflicts: tailremote
+Replaces: tailremote
 Homepage: https://tailremotex11.iamcheyan.com
 Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
@@ -216,7 +218,7 @@ EOF
 chmod 0755 "${STAGE_DIR}/DEBIAN/postrm"
 
 mkdir -p "$OUT_DIR"
-DEB_PATH="${OUT_DIR}/tailremote_${VERSION}_${ARCH}.deb"
+DEB_PATH="${OUT_DIR}/tailremotex11_${VERSION}_${ARCH}.deb"
 dpkg-deb --build --root-owner-group -Zxz -z9 -Sextreme "$STAGE_DIR" "$DEB_PATH"
 
 DEB_BYTES="$(wc -c < "$DEB_PATH" | tr -d ' ')"
