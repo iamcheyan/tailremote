@@ -158,7 +158,8 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
 tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
-void tr_host_on_x11_clipboard_changed(const uint8_t *text, size_t len, void *userdata);
+void tr_host_on_x11_clipboard_changed(const char *mime, const uint8_t *data,
+                                      size_t len, void *userdata);
 void tr_host_teardown_session_resources(tr_session_t *s);
 
 /* tr_host_offer.c */

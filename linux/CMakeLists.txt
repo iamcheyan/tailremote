@@ -419,6 +419,24 @@ if(BUILD_TESTING)
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
 
+  add_executable(test_transfer_stage_download
+    tests/test_transfer_stage_download.c
+    src/transfer/tr_transfer.c
+    src/transfer/tr_transfer_clipboard.c
+    src/tailhttp/tailhttp_request.c
+  )
+  target_include_directories(test_transfer_stage_download PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_transfer_stage_download PRIVATE _GNU_SOURCE)
+  target_compile_options(test_transfer_stage_download PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_transfer_stage_download PRIVATE tailhttp pthread)
+  add_test(NAME test_transfer_stage_download COMMAND test_transfer_stage_download)
+
   add_executable(test_x11_clipboard_watch
     tests/test_x11_clipboard_watch.c
     src/host/tr_x11_clipboard_watch.c

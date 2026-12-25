@@ -59,6 +59,9 @@ bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
 bool tr_transfer_lookup_download(tr_transfer_t *t, const char *token,
                                  char *path_out, size_t path_cap,
                                  char *name_out, size_t name_cap);
+bool tr_transfer_stage_download_data(tr_transfer_t *t, const uint8_t *data, size_t len,
+                                     const char *display_name, char *token_out, size_t token_cap,
+                                     char *name_out, size_t name_cap);
 
 /* Clipboard bridge (calls tr_clipboard_read / tr_clipboard_write from tr_input.h) */
 char *tr_transfer_clipboard_get_text(tr_transfer_t *t);

@@ -341,25 +341,68 @@ void tr_host_start_audio(tr_session_t *s) {
     if (s->audio) tr_audio_start(s->audio);
 }
 
-void tr_host_on_x11_clipboard_changed(const uint8_t *text, size_t len, void *userdata) {
+void tr_host_on_x11_clipboard_changed(const char *mime, const uint8_t *data, size_t len,
+                                      void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
-    if (!host || !text || len == 0) return;
+    if (!host || !mime || !data || len == 0) return;
+    pthread_mutex_lock(&host->mu);
+    bool has_viewer = !host->stopping;
+    for (int i = 0; has_viewer && i < TR_MAX_SESSIONS; ++i) {
+        tr_session_t *s = host->sessions[i];
+        if (s && s->rtc && atomic_load(&s->connected) && !atomic_load(&s->tearing_down) &&
+            !tr_x11_virtual_id(s->display_id)) {
+            has_viewer = true;
+            break;
+        }
+        if (i == TR_MAX_SESSIONS - 1) has_viewer = false;
+    }
+    pthread_mutex_unlock(&host->mu);
+    if (!has_viewer) return;
 
     uint8_t fetch_frame[] = {0x12, 0x01, 0x00, 0x00, 0x00, 0x00};
     uint8_t *frame = fetch_frame;
     size_t frame_len = sizeof(fetch_frame);
-    if (len <= 64u * 1024u) {
-        frame = malloc(6 + len);
+    bool allocated = false;
+    if (strcmp(mime, "image/png") == 0) {
+        char token[64] = {0};
+        char name[256] = {0};
+        if (!tr_transfer_stage_download_data(host->transfer, data, len, "clipboard-image.png",
+                                             token, sizeof(token), name, sizeof(name))) return;
+        size_t token_len = strlen(token), name_len = strlen(name);
+        frame_len = 3 + 8 + 2 + token_len + 2 + name_len;
+        frame = malloc(frame_len);
         if (!frame) return;
-        frame[0] = 0x12;
-        frame[1] = 0x00;
-        uint32_t text_len = (uint32_t)len;
-        frame[2] = (uint8_t)text_len;
-        frame[3] = (uint8_t)(text_len >> 8);
-        frame[4] = (uint8_t)(text_len >> 16);
-        frame[5] = (uint8_t)(text_len >> 24);
-        memcpy(frame + 6, text, len);
-        frame_len = 6 + len;
+        allocated = true;
+        size_t off = 0;
+        frame[off++] = 0x13;
+        frame[off++] = 1;
+        frame[off++] = 0;
+        uint64_t image_len = len;
+        for (unsigned i = 0; i < 8; ++i) frame[off++] = (uint8_t)(image_len >> (i * 8));
+        frame[off++] = (uint8_t)token_len;
+        frame[off++] = (uint8_t)(token_len >> 8);
+        memcpy(frame + off, token, token_len);
+        off += token_len;
+        frame[off++] = (uint8_t)name_len;
+        frame[off++] = (uint8_t)(name_len >> 8);
+        memcpy(frame + off, name, name_len);
+    } else if (strncmp(mime, "text/", 5) == 0 || strcmp(mime, "UTF8_STRING") == 0) {
+        if (len <= 64u * 1024u) {
+            frame = malloc(6 + len);
+            if (!frame) return;
+            allocated = true;
+            frame[0] = 0x12;
+            frame[1] = 0x00;
+            uint32_t text_len = (uint32_t)len;
+            frame[2] = (uint8_t)text_len;
+            frame[3] = (uint8_t)(text_len >> 8);
+            frame[4] = (uint8_t)(text_len >> 16);
+            frame[5] = (uint8_t)(text_len >> 24);
+            memcpy(frame + 6, data, len);
+            frame_len = 6 + len;
+        }
+    } else {
+        return;
     }
 
     pthread_mutex_lock(&host->mu);
@@ -372,7 +415,7 @@ void tr_host_on_x11_clipboard_changed(const uint8_t *text, size_t len, void *use
         }
     }
     pthread_mutex_unlock(&host->mu);
-    if (frame != fetch_frame) free(frame);
+    if (allocated) free(frame);
 }
 
 void tr_host_teardown_session_resources(tr_session_t *s) {

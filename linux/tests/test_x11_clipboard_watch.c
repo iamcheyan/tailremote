@@ -44,8 +44,9 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     return 0;
 }
 
-static void on_clipboard_changed(const uint8_t *text, size_t len, void *userdata) {
+static void on_clipboard_changed(const char *mime, const uint8_t *text, size_t len, void *userdata) {
     (void)userdata;
+    assert(strcmp(mime, "text/plain;charset=utf-8") == 0);
     pthread_mutex_lock(&g_mu);
     size_t take = len < sizeof(g_received) - 1 ? len : sizeof(g_received) - 1;
     memcpy(g_received, text, take);

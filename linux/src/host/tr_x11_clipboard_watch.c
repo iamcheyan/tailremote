@@ -45,7 +45,8 @@ static void publish_selection(tr_x11_clipboard_watch_t *watch, uint64_t *last_ha
         return;
     }
     const bool text_mime = strncmp(mime, "text/", 5) == 0 || strcmp(mime, "UTF8_STRING") == 0;
-    if (!text_mime || len == 0 || len > 16u * 1024u * 1024u) {
+    const bool image_mime = strcmp(mime, "image/png") == 0;
+    if ((!text_mime && !image_mime) || len == 0 || len > 16u * 1024u * 1024u) {
         free(data);
         return;
     }
@@ -53,7 +54,7 @@ static void publish_selection(tr_x11_clipboard_watch_t *watch, uint64_t *last_ha
     if (hash != *last_hash || len != *last_len) {
         *last_hash = hash;
         *last_len = len;
-        watch->callback(data, len, watch->userdata);
+        watch->callback(mime, data, len, watch->userdata);
     }
     free(data);
 }

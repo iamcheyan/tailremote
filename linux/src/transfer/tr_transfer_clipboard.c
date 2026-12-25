@@ -129,6 +129,50 @@ char *tr_transfer_clipboard_get_text(tr_transfer_t *t) {
     return out;
 }
 
+bool tr_transfer_stage_download_data(tr_transfer_t *t, const uint8_t *data, size_t len,
+                                     const char *display_name, char *token_out, size_t token_cap,
+                                     char *name_out, size_t name_cap) {
+    if (!t || !data || len == 0 || !display_name || !token_out || token_cap < 33 ||
+        !name_out || name_cap == 0) return false;
+
+    tr_transfer_ensure_staging_dir(t->clipboard_dir, sizeof(t->clipboard_dir));
+    tr_transfer_prune_staging(t->clipboard_dir, 1800, NULL);
+    char temp_path[PATH_MAX];
+    int fd = tr_transfer_open_temp(t->clipboard_dir, temp_path, sizeof(temp_path));
+    if (fd < 0) return false;
+
+    size_t written = 0;
+    while (written < len) {
+        ssize_t n = write(fd, data + written, len - written);
+        if (n > 0) {
+            written += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        close(fd);
+        unlink(temp_path);
+        return false;
+    }
+    if (fsync(fd) != 0) {
+        close(fd);
+        unlink(temp_path);
+        return false;
+    }
+    close(fd);
+
+    char final_path[PATH_MAX];
+    if (!tr_transfer_publish_file(temp_path, t->clipboard_dir, display_name,
+                                  final_path, sizeof(final_path), name_out, name_cap)) {
+        unlink(temp_path);
+        return false;
+    }
+    if (!tr_transfer_register_download(t, final_path, name_out, token_out, token_cap)) {
+        unlink(final_path);
+        return false;
+    }
+    return true;
+}
+
 int tr_transfer_clipboard_set_text(tr_transfer_t *t, const char *text, size_t len) {
     (void)t;
     if (!text) return -1;
