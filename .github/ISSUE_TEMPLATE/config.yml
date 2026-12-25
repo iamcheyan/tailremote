@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Documentation & FAQ
-    url: https://tailremote.com/docs
-    about: Setup guides, troubleshooting, and Tailscale / LAN configuration
+  - name: TailRemoteX11 X11 guide
+    url: https://github.com/iamcheyan/tailremotex11/blob/main/docs/X11.md
+    about: X11 build, deployment, service setup, and limitations
+  - name: Report a security vulnerability privately
+    url: https://github.com/iamcheyan/tailremotex11/security/advisories/new
+    about: Do not post security vulnerabilities in public issues
+  - name: Upstream TailRemote
+    url: https://github.com/LewisOrton/tailremote
+    about: Official upstream project (not the X11 fork issue tracker)

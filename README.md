@@ -6,6 +6,9 @@
 - **Source and releases:** [github.com/iamcheyan/tailremotex11](https://github.com/iamcheyan/tailremotex11)
 - **Upstream:** [github.com/LewisOrton/tailremote](https://github.com/LewisOrton/tailremote)
 - **X11 guide:** [docs/X11.md](docs/X11.md)
+- **Issues and support:** [github.com/iamcheyan/tailremotex11/issues](https://github.com/iamcheyan/tailremotex11/issues)
+
+> Please report X11/Xorg/XRDP and packaging issues in this fork's issue tracker, **not** in upstream TailRemote. Report security vulnerabilities privately through this fork's [Security Advisories](https://github.com/iamcheyan/tailremotex11/security/advisories/new).
 
 ## What this fork adds
 

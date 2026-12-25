@@ -1,3 +1,1 @@
-> **Notice:** TailRemote is open source, not open contribution - external pull requests are closed automatically to keep the native hosts minimal and architecturally consistent.
->
-> To report a bug (with `tailremote status` if relevant) or suggest a feature, please open an [Issue](https://github.com/LewisOrton/tailremote/issues) instead.
+> **TailRemoteX11 fork:** External pull requests are closed automatically. Please open an [Issue](https://github.com/iamcheyan/tailremotex11/issues) for X11/Xorg/XRDP bugs, packaging issues, or feature suggestions. Report security problems privately through [Security Advisories](https://github.com/iamcheyan/tailremotex11/security/advisories/new).

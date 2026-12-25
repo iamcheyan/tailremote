@@ -1,6 +1,8 @@
 # Linux host
 
-Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, hardware HEVC/H.264 encoding (NVENC, VA-API, and x264/OpenH264 software fallback), native Wayland Hub UI, clipboard sync (`wl-clipboard`), sleep inhibit, Wake-on-LAN, and in-app updates.
+TailRemoteX11 is a community maintained fork with native C11 **X11 (Xorg / XRDP)** and Wayland capture and input, PipeWire audio, hardware HEVC/H.264 encoding (NVENC, VA-API, and software fallback), clipboard sync (`xclip` / `wl-clipboard`), an optional Xvfb virtual desktop, and sleep inhibit.
+
+> Report X11/Xorg/XRDP and fork package bugs in [TailRemoteX11 Issues](https://github.com/iamcheyan/tailremotex11/issues), not in upstream TailRemote. For the full X11 setup guide, see [docs/X11.md](../docs/X11.md).
 
 ## Install
 
@@ -41,14 +43,11 @@ May work via standard Wayland protocols, without per-compositor guarantees:
 - Other Wayland compositors implementing `xdg-desktop-portal` (`ScreenCast` + `RemoteDesktop`) + PipeWire, or standard `wlroots` screencopy / virtual-pointer / virtual-keyboard protocols (e.g. Niri, River, COSMIC).
 - Other Linux distributions (e.g. Fedora, NixOS, openSUSE) built from source with CMake + Ninja.
 
-### Not Supported
+### X11 and other environments
 
-- **X11 sessions** (Wayland only).
-- Legacy distributions without PipeWire and `xdg-desktop-portal`.
-
-## Requesting New Distros or Compositors
-
-To keep issues organized, please upvote or comment on the pinned **[Linux Support Tracking Issue (#1)](https://github.com/LewisOrton/tailremote/issues/1)** for additional distributions, package formats (`.rpm`, Nix, Flatpak), Wayland compositors, or architectures. Open a separate issue only for concrete bugs on **Tested & Supported** setups above.
+- **X11 / Xorg / XRDP** is supported by this fork; see [docs/X11.md](../docs/X11.md).
+- Legacy distributions without PipeWire are best-effort; PipeWire is required for audio capture.
+- Request additional distributions, package formats, or compositor support in [this fork's issue tracker](https://github.com/iamcheyan/tailremotex11/issues).
 
 ## Build from source
 

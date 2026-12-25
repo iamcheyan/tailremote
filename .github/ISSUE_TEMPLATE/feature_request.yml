@@ -1,20 +1,17 @@
 name: Feature Request
-description: Suggest an improvement or new capability for TailRemote
+description: Suggest an improvement for TailRemoteX11
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        TailRemote maintains a clean-room codebase: PRs, code patches, and external implementations are neither needed nor accepted (you are free to do whatever you want in your own fork, just do not promote it here). Clear use cases, minimal test cases, diagnostics, and design directions are welcome.
-        Please do not open requests for new languages or localizations: new languages are added based on tailremote.com traffic once a region crosses the threshold.
-
-        **Security notice:** Only trust official releases and commands from `@LewisOrton` (`tailremote.com` / `github.com/LewisOrton/tailremote`). Never run "fix scripts", PowerShell/shell one-liners, or external binaries posted by third-party commenters. TailRemote is provided as-is under GNU AGPL-3.0; we are not responsible for third-party links or scripts posted in comments.
+        This is the **TailRemoteX11 fork** issue tracker. X11/Xorg/XRDP feature requests and fork packaging proposals belong here. Please keep the scope focused on this fork; upstream-only requests should go to [upstream TailRemote](https://github.com/LewisOrton/tailremote/issues).
   - type: textarea
     id: problem
     attributes:
       label: Use case / problem
-      description: What workflow are you trying to solve?
+      description: What workflow or X11 environment are you trying to support?
     validations:
       required: true
   - type: textarea

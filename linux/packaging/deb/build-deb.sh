@@ -124,10 +124,10 @@ install -dm755 "${STAGE_DIR}/usr/share/doc/tailremote"
 cat > "${STAGE_DIR}/usr/share/doc/tailremote/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: tailremote
-Source: https://github.com/LewisOrton/tailremote
+Source: https://github.com/iamcheyan/tailremotex11
 
 Files: *
-Copyright: 2025-2026 Lewis Orton
+Copyright: 2025-2026 Lewis Orton and TailRemoteX11 contributors
 License: AGPL-3.0-only
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU Affero General Public License version 3
@@ -172,15 +172,16 @@ Version: ${VERSION}
 Section: net
 Priority: optional
 Architecture: ${ARCH}
-Maintainer: Lewis Orton <hello@lewiso.com>
-Homepage: https://tailremote.com
+Maintainer: CHEYAN <me@iamcheyan.com>
+Homepage: https://tailremotex11.iamcheyan.com
 Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
 Recommends: ${RECOMMENDS}
 Suggests: tailscale, libnotify-bin
-Description: Native Wayland remote desktop host over Tailscale
- Pure-C11 remote desktop host for Wayland (GNOME, KDE, Hyprland, Sway, Omarchy)
- with hardware-accelerated video encoding and WebRTC streaming.
+Description: Native Linux remote desktop host over Tailscale (X11 fork)
+ TailRemoteX11 is a community maintained fork of TailRemote with Linux X11
+ (Xorg / XRDP) capture and input support alongside the Wayland backend.
+ It provides hardware-accelerated video encoding and WebRTC streaming.
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"
 
